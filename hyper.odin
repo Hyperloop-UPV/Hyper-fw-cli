@@ -73,7 +73,7 @@ HELP_BANNER_BLOCKS := []string {"",
   "",
   "Hyper © 2026 by HyperloopUPV Firmware subsystem under CC By 4.0",
   "",
-  "Build • Flash • UART • Diagnostics • ST-LIB",
+  "Build • Flash • UART • Diagnostics • Clean • ST-LIB",
 }
 HELP_BANNER_BUILDER: strings.Builder
 HELP_BANNER: string
@@ -2239,6 +2239,10 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options) -> bool
 
     case .flash: {
       ok = flash_elf(cmd.flash.elf, cmd.flash.method, !cmd.flash.no_verify, cmd.flash.skip_preflight)
+    }
+
+    case .clean: {
+      ok = command_clean(&cmd.clean)
     }
 
     case .run: {

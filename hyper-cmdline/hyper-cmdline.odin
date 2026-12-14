@@ -20,6 +20,7 @@ Hyper_Command :: enum {
   hardfault_analysis,
   stlib_build,
   stlib_sim_tests,
+  clean,
 }
 
 Hyper_FlashMethod :: enum {
@@ -43,7 +44,7 @@ Hyper_StlibPreset :: enum {
 Hyper_FlagStyle :: flags.Parsing_Style.Unix
 
 Hyper_HelpCommand :: struct {
-  command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'examples', 'run', 'build', 'flash', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
+  command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'examples', 'run', 'build', 'flash', 'clean', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
 }
 
 Hyper_VersionCommand :: struct {
@@ -72,6 +73,14 @@ Hyper_BuildCommand :: struct {
 
   extra_cxx_flags: string `usage:"Extra c++ flags appended after the injected defines, this should be the last flag to be able to use more than one."`,
   overflow: [dynamic]string `usage:"Any extra arguments go here. Used for extra-cxx-flags"`,
+}
+Hyper_CleanCommand :: struct {
+  dry_run: bool `usage:"Check how many memory will be freed"`,
+  preset: string `usage:"Delete exact preset from the memory(e.g. unused one)"`,
+  cube: bool `usage:"Uses git sparse-checkout to discard folders that won't be used and take up a lot of memory (it will not cause problems with git)"`,
+  all: bool `usage:"Clean all including git sparse command and out/ (be careful that could long the cmake generation for the first time)"`,
+  pch: bool `usage:"Delete precompiled header files (*.gch) in out/"`,
+  examples: bool `usage:"Delete example build artifacts in out/build/examples/"`,
 }
 
 Hyper_FlashCommand :: struct {
@@ -129,6 +138,7 @@ Hyper_Options :: struct {
     examples: Hyper_ExamplesCommand,
     build: Hyper_BuildCommand,
     flash: Hyper_FlashCommand,
+    clean: Hyper_CleanCommand,
     uart: Hyper_UartCommand,
     // Hyper_DoctorCommand (has no fields)
     run: Hyper_RunCommand,
@@ -144,6 +154,7 @@ get_command :: proc(cmd: string, command: ^Hyper_Command) -> bool
     case "init":               command^ = .init
     case "help":               command^ = .help
     case "version":            command^ = .version
+    case "clean":              command^ = .clean
     case "examples":           command^ = .examples
     case "run":                command^ = .run
     case "build":              command^ = .build
@@ -167,7 +178,7 @@ get_command :: proc(cmd: string, command: ^Hyper_Command) -> bool
 print_usage :: proc()
 {
   fmt.printfln("Usage: %s <command> [options]", os.args[0])
-  fmt.println(`Commands can be any of ["init", "help", "version", "examples", "run", "build", "flash", "uart", "doctor", "hardfault-analysis", "stlib-build", "stlib-sim-tests"]`)
+  fmt.println(`Commands can be any of ["init", "help", "version", "examples", "run", "build", "flash", "clean", "uart", "doctor", "hardfault-analysis", "stlib-build", "stlib-sim-tests"]`)
   fmt.printfln("Use '%s help <command>' to get usage of a specific command", os.args[0])
 }
 
@@ -204,6 +215,11 @@ handle_help_command :: proc(help: Hyper_HelpCommand)
     case "flash": {
       fmt.println("Flash an ELF image onto the board")
       flags.print_errors(Hyper_FlashCommand, req, usage, Hyper_FlagStyle)
+    }
+
+    case "clean": {
+      fmt.println("Clean build artifacts and unused STM32CubeH7 files to free disk space")
+      flags.print_errors(Hyper_CleanCommand, req, usage, Hyper_FlagStyle)
     }
 
     case "uart": {
@@ -285,6 +301,7 @@ parse :: proc(opt: ^Hyper_Options) -> bool
     case .run: ok = parse_single_command(args, Hyper_RunCommand, &opt.info.run, pgm)
     case .build: ok = parse_single_command(args, Hyper_BuildCommand, &opt.info.build, pgm)
     case .flash: ok = parse_single_command(args, Hyper_FlashCommand, &opt.info.flash, pgm)
+    case .clean: ok = parse_single_command(args, Hyper_CleanCommand, &opt.info.clean, pgm )
     case .uart: ok = parse_single_command(args, Hyper_UartCommand, &opt.info.uart, pgm)
     case .stlib_build: ok = parse_single_command(args, Hyper_StlibBuildCommand, &opt.info.stlib_build, pgm)
 
