@@ -8,6 +8,7 @@ package hyper
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:mem"
 import cmdline "hyper-cmdline"
 
 command_clean :: proc(clean: ^cmdline.Hyper_CleanCommand) -> bool
@@ -15,9 +16,9 @@ command_clean :: proc(clean: ^cmdline.Hyper_CleanCommand) -> bool
   defer free_all(context.temp_allocator)
 
   ok := true
-  out_dir,_ := os.join_path({REPO_ROOT, "out"}, context.temp_allocator)
-  build_dir,_ := os.join_path({out_dir,"build"}, context.temp_allocator)
-  
+  out_dir, _ := os.join_path({REPO_ROOT, "out"}, context.temp_allocator)
+  build_dir, _ := os.join_path({out_dir, "build"}, context.temp_allocator)
+
   has_flags := clean.all || clean.preset != "" || clean.cube || clean.pch || clean.examples
   if !has_flags {
     ok = clean_dir(build_dir, clean.dry_run)
@@ -27,33 +28,32 @@ command_clean :: proc(clean: ^cmdline.Hyper_CleanCommand) -> bool
   } else {
     if clean.preset != "" {
       preset_dir, _ := os.join_path({build_dir, clean.preset}, context.temp_allocator)
-      ok &= clean_dir(preset_dir, clean.dry_run) 
+      ok &= clean_dir(preset_dir, clean.dry_run)
     }
     if clean.examples {
       examples_dir, _ := os.join_path({build_dir, "examples"}, context.temp_allocator)
-      ok &= clean_dir(examples_dir, clean.dry_run) 
+      ok &= clean_dir(examples_dir, clean.dry_run)
     }
     if clean.pch {
       ok &= clean_pch(out_dir, clean.dry_run)
     }
     if clean.cube {
       ok &= clean_cube(clean.dry_run)
-    } 
+    }
   }
-  
+
   return ok
 }
 
 measure_dir :: proc(path: string) -> i64
 {
-  if !os.is_dir(path) 
-  {
+  if !os.is_dir(path) {
     return 0
-  } 
+  }
   w := os.walker_create(path)
   defer os.walker_destroy(&w)
-  total_size :i64 = 0
-  for info in  os.walker_walk(&w) {
+  total_size: i64 = 0
+  for info in os.walker_walk(&w) {
     if info.type == .Directory {
       if info.name == ".git" {
         os.walker_skip_dir(&w)
@@ -71,19 +71,19 @@ measure_dir :: proc(path: string) -> i64
 format_size :: proc(byteSize: i64) -> string
 {
   bytes := f64(byteSize)
-  if byteSize >= 1024 * 1024 * 1024 {
-    return fmt.tprintf("%.2f GB (%.1f MB)", bytes / (1024 * 1024 * 1024), bytes / (1024 * 1024))
+  if byteSize >= mem.Gigabyte {
+    return fmt.tprintf("%.2f GB (%.1f MB)", bytes / mem.Gigabyte, bytes / mem.Megabyte)
   }
-  if byteSize >= 1024 * 1024 {
-    return fmt.tprintf("%.2f MB", bytes / (1024 * 1024))
+  if byteSize >= mem.Megabyte {
+    return fmt.tprintf("%.2f MB", bytes / mem.Megabyte)
   }
-  if byteSize >= 1024 {
-    return fmt.tprintf("%.1f KB", bytes / 1024)
+  if byteSize >= mem.Kilobyte {
+    return fmt.tprintf("%.1f KB", bytes / mem.Kilobyte)
   }
   return fmt.tprintf("%d B", byteSize)
 }
 
-clean_dir :: proc(path : string, dry_run : bool) -> bool
+clean_dir :: proc(path: string, dry_run: bool) -> bool
 {
   if !os.is_dir(path) {
     print_note(fmt.tprintf("Nothing to clean: %s (not found)", path), .Info)
@@ -104,7 +104,7 @@ clean_dir :: proc(path : string, dry_run : bool) -> bool
   return true
 }
 
-clean_pch :: proc(out_dir : string, dry_run : bool) -> bool
+clean_pch :: proc(out_dir: string, dry_run: bool) -> bool
 {
   if !os.is_dir(out_dir) {
     print_note(fmt.tprintf("Nothing to clean: %s (not found)", out_dir), .Info)
@@ -112,7 +112,7 @@ clean_pch :: proc(out_dir : string, dry_run : bool) -> bool
   }
   w := os.walker_create(out_dir)
   defer os.walker_destroy(&w)
-  total_size :i64 = 0
+  total_size: i64 = 0
   paths := make([dynamic]string, context.temp_allocator)
   for info in os.walker_walk(&w) {
     if info.type == .Directory {
@@ -151,7 +151,7 @@ clean_pch :: proc(out_dir : string, dry_run : bool) -> bool
   return ok
 }
 
-clean_cube :: proc(dry_run : bool) -> bool
+clean_cube :: proc(dry_run: bool) -> bool
 {
   cube_dir, _ := os.join_path({STLIB_ROOT, "STM32CubeH7"}, context.temp_allocator)
   if !os.is_dir(cube_dir) {
@@ -168,7 +168,7 @@ clean_cube :: proc(dry_run : bool) -> bool
   }
   before := measure_dir(cube_dir)
   if dry_run {
-    keep :i64 = 0
+    keep: i64 = 0
     for dir in needed_dirs {
       current_dir, _ := os.join_path({cube_dir, dir}, context.temp_allocator)
       keep += measure_dir(current_dir)
