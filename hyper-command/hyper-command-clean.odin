@@ -3,20 +3,22 @@
 #+vet unused-variables
 #+vet unused-imports
 #+vet shadowing
-package hyper
+package hyper_command
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:mem"
-import cmdline "hyper-cmdline"
 
-command_clean :: proc(clean: ^cmdline.Hyper_CleanCommand) -> bool
+import cmdline "../hyper-cmdline"
+import common "../hyper-common"
+
+run_clean :: proc(clean: ^cmdline.Hyper_CleanCommand) -> bool
 {
   defer free_all(context.temp_allocator)
 
   ok := true
-  out_dir, _ := os.join_path({REPO_ROOT, "out"}, context.temp_allocator)
+  out_dir, _ := os.join_path({common.REPO_ROOT, "out"}, context.temp_allocator)
   build_dir, _ := os.join_path({out_dir, "build"}, context.temp_allocator)
 
   has_flags := clean.all || clean.preset != "" || clean.cube || clean.pch || clean.examples
@@ -86,28 +88,28 @@ format_size :: proc(byteSize: i64) -> string
 clean_dir :: proc(path: string, dry_run: bool) -> bool
 {
   if !os.is_dir(path) {
-    print_note(fmt.tprintf("Nothing to clean: %s (not found)", path), .Info)
+    common.print_note(fmt.tprintf("Nothing to clean: %s (not found)", path), .Info)
     return true
   }
   size := measure_dir(path)
   if dry_run {
-    print_note(fmt.tprintf("[dry-run] Would delete %s (%s)", path, format_size(size)), .Info)
+    common.print_note(fmt.tprintf("[dry-run] Would delete %s (%s)", path, format_size(size)), .Info)
     return true
   }
   err := os.remove_all(path)
   if err != nil {
-    print_note(fmt.tprintf("Failed to delete %s: %v", path, err), .Wrong)
+    common.print_note(fmt.tprintf("Failed to delete %s: %v", path, err), .Wrong)
     return false
   }
 
-  print_note(fmt.tprintf("Deleted %s — freed %s", path, format_size(size)), .Ok)
+  common.print_note(fmt.tprintf("Deleted %s — freed %s", path, format_size(size)), .Ok)
   return true
 }
 
 clean_pch :: proc(out_dir: string, dry_run: bool) -> bool
 {
   if !os.is_dir(out_dir) {
-    print_note(fmt.tprintf("Nothing to clean: %s (not found)", out_dir), .Info)
+    common.print_note(fmt.tprintf("Nothing to clean: %s (not found)", out_dir), .Info)
     return true
   }
   w := os.walker_create(out_dir)
@@ -130,32 +132,32 @@ clean_pch :: proc(out_dir: string, dry_run: bool) -> bool
     }
   }
   if len(paths) == 0 {
-    print_note(fmt.tprintf("No .gch files found in %s", out_dir), .Info)
+    common.print_note(fmt.tprintf("No .gch files found in %s", out_dir), .Info)
     return true
   }
   if dry_run {
-    print_note(fmt.tprintf("[dry-run] Would delete %d .gch file(s) in %s (%s)", len(paths), out_dir, format_size(total_size)), .Info)
+    common.print_note(fmt.tprintf("[dry-run] Would delete %d .gch file(s) in %s (%s)", len(paths), out_dir, format_size(total_size)), .Info)
     return true
   }
   ok := true
   for p in paths {
     err := os.remove(p)
     if err != nil {
-      print_note(fmt.tprintf("Failed to delete %s: %v", p, err), .Wrong)
+      common.print_note(fmt.tprintf("Failed to delete %s: %v", p, err), .Wrong)
       ok = false
     }
   }
   if ok {
-    print_note(fmt.tprintf("Deleted %d .gch file(s) — freed %s", len(paths), format_size(total_size)), .Ok)
+    common.print_note(fmt.tprintf("Deleted %d .gch file(s) — freed %s", len(paths), format_size(total_size)), .Ok)
   }
   return ok
 }
 
 clean_cube :: proc(dry_run: bool) -> bool
 {
-  cube_dir, _ := os.join_path({STLIB_ROOT, "STM32CubeH7"}, context.temp_allocator)
+  cube_dir, _ := os.join_path({common.STLIB_ROOT, "STM32CubeH7"}, context.temp_allocator)
   if !os.is_dir(cube_dir) {
-    print_note("STM32CubeH7 not found (skipping --cube)", .Info)
+    common.print_note("STM32CubeH7 not found (skipping --cube)", .Info)
     return true
   }
   needed_dirs := []string{
@@ -174,15 +176,15 @@ clean_cube :: proc(dry_run: bool) -> bool
       keep += measure_dir(current_dir)
     }
     freed := max(before - keep, 0)
-    print_note(fmt.tprintf("[dry-run] Would sparse-checkout STM32CubeH7 (%s)", cube_dir), .Info)
-    print_detail("current size", format_size(before))
-    print_detail("would keep (6 dirs)", format_size(keep))
-    print_detail("would free", format_size(freed))
+    common.print_note(fmt.tprintf("[dry-run] Would sparse-checkout STM32CubeH7 (%s)", cube_dir), .Info)
+    common.print_detail("current size", format_size(before))
+    common.print_detail("would keep (6 dirs)", format_size(keep))
+    common.print_detail("would free", format_size(freed))
     return true
   }
-  git_path := command_path("git", context.temp_allocator)
+  git_path := common.command_path("git", context.temp_allocator)
   if git_path == "" {
-    print_note("git not found in PATH", .Wrong)
+    common.print_note("git not found in PATH", .Wrong)
     return false
   }
   args := make([dynamic]string, context.temp_allocator)
@@ -190,13 +192,13 @@ clean_cube :: proc(dry_run: bool) -> bool
   for dir in needed_dirs {
     append(&args, dir)
   }
-  state := run_command(args[:], cwd = cube_dir)
+  state := common.run_command(args[:], cwd = cube_dir)
   if state.exit_code != 0 {
-    print_note(fmt.tprintf("git sparse-checkout failed with exit code %d", state.exit_code), .Wrong)
+    common.print_note(fmt.tprintf("git sparse-checkout failed with exit code %d", state.exit_code), .Wrong)
     return false
   }
   after := measure_dir(cube_dir)
   freed := max(before - after, 0)
-  print_note(fmt.tprintf("Cleaned STM32CubeH7 (%s) — freed %s", cube_dir, format_size(freed)), .Ok)
+  common.print_note(fmt.tprintf("Cleaned STM32CubeH7 (%s) — freed %s", cube_dir, format_size(freed)), .Ok)
   return true
 }

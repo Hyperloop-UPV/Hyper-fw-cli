@@ -3,7 +3,7 @@
 #+vet unused-variables
 #+vet unused-imports
 #+vet shadowing
-package hyper
+package hyper_command
 
 import "core:os"
 import "core:fmt"
@@ -11,7 +11,11 @@ import "core:time"
 import "core:slice"
 import "core:dynlib"
 import "core:strings"
+import "core:strconv"
+import "core:text/regex"
 import "core:encoding/json"
+
+import common "../hyper-common"
 
 Hyper_Compile_Type :: enum {
   Executable = 0,
@@ -51,6 +55,83 @@ Hyper_Compile_Ctx :: struct {
 
   libPaths: []string,
   libs: []string,
+}
+
+normalize_example_macro :: proc(input: string) -> string {
+  lower := strings.to_lower(input, context.temp_allocator)
+  if lower == "main" || lower == "default" {
+      return "MAIN"
+  }
+  base := input
+  if strings.has_prefix(lower, "example_") {
+    base = input[len("example_"):]
+  }
+  underscored, _ := strings.replace_all(base, "-", "_", context.temp_allocator)
+  normalized := strings.to_upper(underscored, context.temp_allocator)
+  return strings.concatenate({"EXAMPLE_", normalized})
+}
+
+normalize_test_macro :: proc(input: string) -> string {
+  lower := strings.to_lower(input, context.temp_allocator)
+  // If it's a plain number, just wrap it
+  if _, ok := strconv.parse_int(input); ok {
+    return strings.concatenate({"TEST_", input})
+  }
+  base := input
+  if strings.has_prefix(lower, "test_") {
+    base = input[len("test_"):]
+  }
+  underscored, _ := strings.replace_all(base, "-", "_", context.temp_allocator)
+  normalized := strings.to_upper(underscored, context.temp_allocator)
+  return strings.concatenate({"TEST_", normalized})
+}
+
+collect_tests_for_file :: proc(file_path: string) -> [dynamic]string {
+  if file_path == "" {
+    return {}
+  }
+  data, read_err := os.read_entire_file(file_path, context.temp_allocator)
+  if read_err != nil {
+    return {}
+  }
+  text := string(data)
+  test_pattern := `TEST_[A-Z0-9_]+`
+
+  tests := make([dynamic]string, context.allocator)
+  seen := make(map[string]bool, context.allocator)
+
+  it, err := regex.create_iterator(text, test_pattern, {})
+  if err != nil {
+    fmt.eprintfln("Could not create iterator for %s: %v", file_path, err)
+    return tests
+  }
+  defer regex.destroy_iterator(it)
+
+  for {
+    cap, _, ok := regex.match_iterator(&it)
+    if !ok {
+      break
+    }
+    test_macro := cap.groups[0]
+    if !seen[test_macro] {
+      seen[test_macro] = true
+      append(&tests, test_macro)
+    }
+    regex.destroy_capture(cap)
+  }
+  return tests
+}
+
+sanitize_path_fragment :: proc(name: string) -> string {
+  builder := strings.builder_make(context.temp_allocator)
+  for r in name {
+    if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+      strings.write_rune(&builder, r)
+    } else {
+      strings.write_byte(&builder, '_')
+    }
+  }
+  return strings.to_lower(strings.to_string(builder), context.allocator)
 }
 
 get_filepath_from_compile_ctx :: proc(ctx: Hyper_Compile_Ctx) -> string
@@ -276,7 +357,7 @@ wait_all_processes :: proc(processes: []os.Process) -> bool
 
 run_build_example_script :: proc(example, test: string, no_test: bool, preset, board_name: string, extra_cxx_flags: []string, jobs: int) -> bool
 {
-  if !ensure_file(BUILD_EXAMPLE_SCRIPT, "build-example helper") {
+  if !common.ensure_file(common.BUILD_EXAMPLE_SCRIPT, "build-example helper") {
     return false
   }
   main_targets := []string{"", "main", "default"}
@@ -285,13 +366,13 @@ run_build_example_script :: proc(example, test: string, no_test: bool, preset, b
   if selected_test == "" { selected_test = "default" }
 
   if is_main_target {
-    print_action("Build", {
+    common.print_action("Build", {
       {"preset", preset},
       {"test", selected_test},
       {"board_name", board_name if board_name != "" else "default"},
     })
   } else {
-    print_action("Build", {
+    common.print_action("Build", {
       {"example", example},
       {"preset", preset},
       {"test", selected_test},
@@ -300,7 +381,7 @@ run_build_example_script :: proc(example, test: string, no_test: bool, preset, b
   }
 
   cmd := make([dynamic]string, context.temp_allocator)
-  append(&cmd, BUILD_EXAMPLE_SCRIPT)
+  append(&cmd, common.BUILD_EXAMPLE_SCRIPT)
   if example != "" { append(&cmd, "--example", example) }
   append(&cmd, "--preset", preset)
   if no_test { append(&cmd, "--no-test") }
@@ -311,11 +392,11 @@ run_build_example_script :: proc(example, test: string, no_test: bool, preset, b
     append(&cmd, "--extra-cxx-flags", flag)
   }
 
-  status := run_command(cmd[:])
+  status := common.run_command(cmd[:])
   if status.exit_code == 0 {
-    print_note("build completed", .Ok)
+    common.print_note("build completed", .Ok)
   } else {
-    print_note(fmt.tprintf("Could not complete build. Exit code: %d", status.exit_code), .Wrong)
+    common.print_note(fmt.tprintf("Could not complete build. Exit code: %d", status.exit_code), .Wrong)
   }
   return status.exit_code == 0
 }
@@ -333,7 +414,7 @@ run_build_example_cmake :: proc(example, test: string, no_test: bool, preset, bo
   available_macros: [dynamic]string
   file_map: map[string]string
   if !is_main {
-    available_macros, file_map = collect_examples()
+    available_macros, file_map = common.collect_examples()
     defer delete(available_macros)
     defer delete(file_map)
 
@@ -405,7 +486,7 @@ run_build_example_cmake :: proc(example, test: string, no_test: bool, preset, bo
   if test_macro != "" {
     test_san = sanitize_path_fragment(test_macro)
   }
-  binary_dir, _ := os.join_path({REPO_ROOT, "out", "build", "examples", preset_san, example_san, test_san}, context.allocator) // TODO: make this context.temp_allocator
+  binary_dir, _ := os.join_path({common.REPO_ROOT, "out", "build", "examples", preset_san, example_san, test_san}, context.allocator) // TODO: make this context.temp_allocator
 
   details := make([dynamic][2]string, context.temp_allocator)
   if is_main {
@@ -425,7 +506,7 @@ run_build_example_cmake :: proc(example, test: string, no_test: bool, preset, bo
   if len(extra_cxx_flags) > 0 {
     append(&details, [2]string{"extra_cxx_flags", strings.join(extra_cxx_flags, " ", context.temp_allocator)})
   }
-  print_action("Build", details[:])
+  common.print_action("Build", details[:])
 
   configure_cmd := make([dynamic]string, context.temp_allocator)
   // NOTE: To add verbose, use: "-DCMAKE_VERBOSE_MAKEFILE:BOOL=ON"
@@ -439,9 +520,9 @@ run_build_example_cmake :: proc(example, test: string, no_test: bool, preset, bo
     append(&configure_cmd, fmt.tprintf("-DBOARD_NAME=%s", board_name))
   }
 
-  state := run_command(configure_cmd[:], REPO_ROOT)
+  state := common.run_command(configure_cmd[:], common.REPO_ROOT)
   if state.exit_code != 0 {
-    print_note(fmt.tprintf("CMake configure failed. Exit code: %d", state.exit_code), .Wrong)
+    common.print_note(fmt.tprintf("CMake configure failed. Exit code: %d", state.exit_code), .Wrong)
     return false
   }
 
@@ -451,13 +532,13 @@ run_build_example_cmake :: proc(example, test: string, no_test: bool, preset, bo
   if jobs > 0 {
     append(&build_cmd, "-j", fmt.tprint(jobs))
   }
-  state = run_command(build_cmd[:], REPO_ROOT)
+  state = common.run_command(build_cmd[:], common.REPO_ROOT)
   if state.exit_code != 0 {
-    print_note(fmt.tprintf("Build failed. Exit code: %d", state.exit_code), .Wrong)
+    common.print_note(fmt.tprintf("Build failed. Exit code: %d", state.exit_code), .Wrong)
     return false
   }
 
-  print_note("build completed", .Ok)
+  common.print_note("build completed", .Ok)
   return true
 }
 
@@ -494,7 +575,7 @@ format_variable :: proc(vars: map[string]string, format: string, what: string) -
     close_offset := strings.index(format[format_start + 2:], "}")
     if close_offset == -1 {
       // Malformed format (no closing '}')
-      print_note(fmt.tprintf("Missing closing '}' in '%s' in %s", format, what), .Wrong)
+      common.print_note(fmt.tprintf("Missing closing '}' in '%s' in %s", format, what), .Wrong)
       strings.write_string(&builder, format[format_start:])
       ok = false
       pos = len(format)
@@ -508,7 +589,7 @@ format_variable :: proc(vars: map[string]string, format: string, what: string) -
       strings.write_string(&builder, val)
     } else {
       // Variable not found
-      print_note(fmt.tprintf("Missing variable '%s' in '%s' ", format, what), .Wrong)
+      common.print_note(fmt.tprintf("Missing variable '%s' in '%s' ", format, what), .Wrong)
       strings.write_string(&builder, format[format_start:close_abs + 1])
       ok = false
     }
@@ -830,7 +911,7 @@ run_build_example :: proc(example, test: string, no_test: bool, preset, board_na
 {
   preset := preset
   if preset == "" {
-    preset = DEFAULT_PRESET
+    preset = common.DEFAULT_PRESET
   }
   if use_script {
     return run_build_example_script(example, test, no_test, preset, board_name, extra_cxx_flags, jobs)
@@ -1025,13 +1106,13 @@ run_build_example :: proc(example, test: string, no_test: bool, preset, board_na
 
     if ok {
       // link
-      ok = run_command(cmd[:]).exit_code == 0
+      ok = common.run_command(cmd[:]).exit_code == 0
     }
 
     if ok {
-      print_note("Build success", .Ok)
+      common.print_note("Build success", .Ok)
     } else {
-      print_note("Build fail", .Wrong)
+      common.print_note("Build fail", .Wrong)
     }
     return ok
   } else {

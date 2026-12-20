@@ -12,311 +12,13 @@ import "core:time"
 import "core:slice"
 import "core:strings"
 import "core:strconv"
-import "core:reflect"
-import "core:terminal"
 import "core:text/regex"
-import "core:unicode/utf8"
 import "core:terminal/ansi"
 
-import platform "hyper-platform"
 import cmdline "hyper-cmdline"
-
-REPO_ROOT: string
-TOOLS_DIR: string
-STLIB_ROOT: string
-BUILD_EXAMPLE_SCRIPT: string
-PREFLASH_CHECK_SCRIPT: string
-INIT_SCRIPT: string
-STLIB_BUILD_SCRIPT: string
-STLIB_SIM_TESTS_SCRIPT: string
-HARD_FAULT_ANALYSIS_SCRIPT: string
-LATEST_ELF: string
-
-DEFAULT_PRESET: string
-DEFAULT_FLASH_METHOD: cmdline.Hyper_FlashMethod
-DEFAULT_UART_TOOL: cmdline.Hyper_UartTool
-DEFAULT_UART_PORT: string
-DEFAULT_UART_BAUD: int
-DEFAULT_REQUIRED_CLT_VERSION: string
-DEFAULT_CLT_ROOT: string
-DEFAULT_CLT_INSTALLER: string
-DEFAULT_CLT_DOWNLOAD_URL: string
-DEFAULT_UV_VERSION: string
-
-COLOR_ENABLED: bool
-
-CLT_PRODUCT_PAGE :: "https://www.st.com/en/development-tools/stm32cubeclt.html"
-CLT_RELEASE_NOTE :: "https://www.st.com/resource/en/release_note/rn0132-stm32cube-commandline-toolset-release-v1210-stmicroelectronics.pdf"
-UV_INSTALL_PAGE :: "https://docs.astral.sh/uv/getting-started/installation/"
-
-HELP_BANNER_BLOCKS := []string {"",
-`
-██╗  ██╗██╗   ██╗██████╗ ███████╗██████╗ ██╗      ██████╗  ██████╗ ██████╗
-██║  ██║╚██╗ ██╔╝██╔══██╗██╔════╝██╔══██╗██║     ██╔═══██╗██╔═══██╗██╔══██╗
-███████║ ╚████╔╝ ██████╔╝█████╗  ██████╔╝██║     ██║   ██║██║   ██║██████╔╝
-██╔══██║  ╚██╔╝  ██╔═══╝ ██╔══╝  ██╔══██╗██║     ██║   ██║██║   ██║██╔═══╝
-██║  ██║   ██║   ██║     ███████╗██║  ██║███████╗╚██████╔╝╚██████╔╝██║
-╚═╝  ╚═╝   ╚═╝   ╚═╝     ╚══════╝╚═╝  ╚═╝╚══════╝ ╚═════╝  ╚═════╝ ╚═╝
-`,
-  "",
-`
-                                   ▅█╖
-██╗   ██╗██████╗ ██╗   ██╗         ██║
-██║   ██║██╔══██╗██║   ██║     ▅█╗ ██║
-██║   ██║██████╔╝██║   ██║     ██████║   ▅▅▅╖
-██║   ██║██╔═══╝ ╚██╗ ██╔╝     ▀█╔═██║ ▅██▀╔╝
-╚██████╔╝██║      ╚████╔╝       ╘╝ █▀▅██▀╔╝
- ╚═════╝ ╚═╝       ╚═══╝           ▅██▀╔╝
-                                   █▀╔╝
-                                   ╘╝
-`,
-  "",
-  "Hyper © 2026 by HyperloopUPV Firmware subsystem under CC By 4.0",
-  "",
-  "Build • Flash • UART • Diagnostics • Clean • ST-LIB",
-}
-HELP_BANNER_BUILDER: strings.Builder
-HELP_BANNER: string
-HELP_BANNER_WIDTH :: 82
-SERIAL_PATTERNS : []string : {
-  "/dev/serial/by-id/*",
-  "/dev/cu.usbmodem*",
-  "/dev/cu.usbserial*",
-  "/dev/cu.wchusbserial*",
-  "/dev/ttyACM*",
-  "/dev/ttyUSB*",
-  "/dev/tty.usbmodem*",
-  "/dev/tty.usbserial*",
-  "/dev/tty.wchusbserial*",
-}
-
-AVAILABLE_DOWNLOADER: enum {
-  none = 0,
-  curl,
-  wget,
-}
-
-AVAILABLE_UNZIPPER: bit_set[enum {
-  none = 0,
-  unzip,
-  tar,
-}]
-
-getenv :: proc(var: ^string, name: string, default: string = "", allocator := context.allocator) {
-  var^ = os.get_env(name, allocator)
-  if var^ == "" {
-    var^ = default
-  }
-}
-
-command_path :: proc(name: string, allocator := context.allocator) -> string
-{
-  if os.is_file(name) {
-    info, err := os.stat(name, context.temp_allocator)
-    if err == nil && os.Permission_Flag.Execute_User in info.mode {
-      return name
-    }
-  }
-
-  path_env := os.get_env("PATH", context.temp_allocator)
-  if path_env == "" {
-    return ""
-  }
-
-  sep: [1]u8 = {os.Path_List_Separator}
-  path_split_char := string(sep[:])
-  home_dir, _ := os.user_home_dir(context.temp_allocator)
-  for dir in strings.split_iterator(&path_env, path_split_char) {
-    if dir == "" {
-      continue
-    }
-
-    // Expand a leading ~/ so PATH entries like "~/hyperloop/Odin/" keep working
-    dir_expanded := dir
-    if len(dir) > 0 && dir[0] == '~' {
-      if dir == "~" {
-        dir_expanded = home_dir
-      } else if strings.has_prefix(dir, "~/") {
-        dir_expanded, _ = os.join_path({home_dir, dir[2:]}, context.temp_allocator)
-      }
-    }
-
-    path, _ := os.join_path({dir_expanded, name}, context.temp_allocator)
-    when ODIN_OS == .Windows {
-      extensions := []string{"", "exe", "bat", "cmd", "com"}
-      for ext in extensions {
-        full_path_ext, _ := os.join_filename(path, ext, context.temp_allocator)
-        if os.is_file(full_path_ext) {
-          return strings.clone(full_path_ext, allocator)
-        }
-      }
-    } else {
-      if os.is_file(path) {
-        info, err := os.stat(path, context.temp_allocator)
-        if err == nil && os.Permission_Flag.Execute_User in info.mode {
-          return strings.clone(path, allocator)
-        }
-      }
-    }
-  }
-
-  return strings.clone("", allocator)
-}
-
-setup_globals :: proc()
-{
-  setup_path :: proc(var: ^string, paths: []string) {
-    os_err: os.Error
-    
-    var^, os_err = os.join_path(paths, context.allocator)
-    fmt.assertf(os_err == nil, "Could not join %v path: %v", paths, os_err)
-  }
-
-  ok: bool
-  os_err: os.Error
-  REPO_ROOT, os_err = os.get_working_directory(context.allocator)
-  fmt.assertf(os_err == nil, "Could not get executable directory: %v", os_err)
-
-  setup_path(&TOOLS_DIR, {REPO_ROOT, "tools"})
-  {
-    // When running directly inside ST-LIB there is no deps/ST-LIB submodule,
-    // so treat the repo root itself as the ST-LIB root.
-    candidate, _ := os.join_path({REPO_ROOT, "deps", "ST-LIB"}, context.temp_allocator)
-    root_build, _ := os.join_path({REPO_ROOT, "tools", "build.py"}, context.temp_allocator)
-
-    if STLIB_ROOT != "" { delete(STLIB_ROOT) }
-
-    if !os.is_dir(candidate) && os.is_file(root_build) {
-      STLIB_ROOT = strings.clone(REPO_ROOT, context.allocator)
-    } else {
-      STLIB_ROOT = strings.clone(candidate, context.allocator)
-    }
-  }
-  setup_path(&BUILD_EXAMPLE_SCRIPT, {TOOLS_DIR, "build-example.sh"})
-  setup_path(&PREFLASH_CHECK_SCRIPT, {TOOLS_DIR, "preflash_check.py"})
-  setup_path(&INIT_SCRIPT, {TOOLS_DIR, "init.sh"})
-  setup_path(&STLIB_BUILD_SCRIPT, {STLIB_ROOT, "tools", "build.py"})
-  setup_path(&STLIB_SIM_TESTS_SCRIPT, {STLIB_ROOT, "tools", "run_sim_tests.sh"})
-  setup_path(&HARD_FAULT_ANALYSIS_SCRIPT, {TOOLS_DIR, "hard_fault_analysis.py"})
-  setup_path(&LATEST_ELF, {REPO_ROOT, "out", "build", "latest.elf"})
-
-  getenv(&DEFAULT_PRESET, "HYPER_DEFAULT_PRESET", "nucleo-debug")
-  flash_method_str: string
-  getenv(&flash_method_str, "HYPER_FLASH_METHOD", "auto")
-  DEFAULT_FLASH_METHOD, ok = reflect.enum_from_name(cmdline.Hyper_FlashMethod, flash_method_str)
-  if !ok {
-    fmt.eprintfln("Invalid Flash method for HYPER_FLASH_METHOD env.\n" + 
-                  "Possible values are: %v", reflect.enum_field_names(cmdline.Hyper_FlashMethod))
-    os.exit(2)
-  }
-
-  uart_tool_str: string
-  getenv(&uart_tool_str, "HYPER_UART_TOOL", "auto")
-  DEFAULT_UART_TOOL, ok = reflect.enum_from_name(cmdline.Hyper_UartTool, uart_tool_str)
-  if !ok {
-    fmt.eprintfln("Invalid Uart tool for HYPER_UART_TOOL env.\n" +
-                  "Possible values are: %v", reflect.enum_field_names(cmdline.Hyper_UartTool))
-    os.exit(2)
-  }
-
-  getenv(&DEFAULT_UART_PORT, "HYPER_UART_PORT")
-
-  {
-    baud: string
-    getenv(&baud, "HYPER_UART_BAUD", "115200")
-    DEFAULT_UART_BAUD, ok = strconv.parse_int(baud)
-    fmt.assertf(ok, "Invalid HYPER_UART_BAUD, expected an integer")
-  }
-
-  getenv(&DEFAULT_REQUIRED_CLT_VERSION, "HYPER_REQUIRED_STM32_CLT_VERSION", "1.21.0")
-  getenv(&DEFAULT_CLT_ROOT, "HYPER_STM32CLT_ROOT")
-  if DEFAULT_CLT_ROOT == "" {
-    getenv(&DEFAULT_CLT_ROOT, "STM32_CLT_ROOT")
-  }
-  getenv(&DEFAULT_CLT_INSTALLER, "HYPER_STM32CLT_INSTALLER")
-  getenv(&DEFAULT_CLT_DOWNLOAD_URL, "HYPER_STM32CLT_DOWNLOAD_URL")
-  getenv(&DEFAULT_UV_VERSION, "HYPER_UV_VERSION")
-  COLOR_ENABLED = terminal.color_depth != .None
-
-  strings.write_string(&HELP_BANNER_BUILDER, "╔")
-  for i := 0; i < HELP_BANNER_WIDTH; i += 1 {
-    strings.write_string(&HELP_BANNER_BUILDER, "═")
-  }
-  strings.write_string(&HELP_BANNER_BUILDER, "╗\n")
-
-  buf: [HELP_BANNER_WIDTH]u8
-  mem.set(&buf[0], ' ', HELP_BANNER_WIDTH)
-
-  for block in HELP_BANNER_BLOCKS {
-    max_width := 0
-    trimmed := strings.trim(block, "\n\r")
-    lines := strings.split_lines(trimmed, context.temp_allocator) or_continue
-    for line in lines {
-      _, _, w := utf8.grapheme_count(line)
-      if w > max_width { max_width = w }
-    }
-
-    rem := HELP_BANNER_WIDTH - max_width
-    left := rem / 2
-    base_right := left
-    if left + base_right + max_width < HELP_BANNER_WIDTH {
-      base_right += 1
-    }
-
-    for line in lines {
-      _, _, w := utf8.grapheme_count(line)
-      right := base_right + (max_width - w)
-      strings.write_string(&HELP_BANNER_BUILDER, "║")
-      strings.write_bytes(&HELP_BANNER_BUILDER, buf[:left])
-      strings.write_string(&HELP_BANNER_BUILDER, line)
-      strings.write_bytes(&HELP_BANNER_BUILDER, buf[:right])
-      strings.write_string(&HELP_BANNER_BUILDER, "║\n")
-    }
-  }
-  strings.write_string(&HELP_BANNER_BUILDER, "╚")
-  for i := 0; i < HELP_BANNER_WIDTH; i += 1 {
-    strings.write_string(&HELP_BANNER_BUILDER, "═")
-  }
-  strings.write_string(&HELP_BANNER_BUILDER, "╝")
-
-  HELP_BANNER = strings.to_string(HELP_BANNER_BUILDER)
-
-  if command_path("curl", context.temp_allocator) != "" {
-    AVAILABLE_DOWNLOADER = .curl
-  } else if command_path("wget", context.temp_allocator) != "" {
-    AVAILABLE_DOWNLOADER = .wget
-  } else {
-    AVAILABLE_DOWNLOADER = .none
-    print_note("No available downloader, you might need to install curl or wget for some commands", .Warn)
-  }
-
-  if command_path("unzip", context.temp_allocator) != "" {
-    AVAILABLE_UNZIPPER |= { .unzip }
-  }
-  if command_path("tar", context.temp_allocator) != "" {
-    AVAILABLE_UNZIPPER |= { .tar }
-  }
-  
-  if .unzip not_in AVAILABLE_UNZIPPER && .tar not_in AVAILABLE_UNZIPPER {
-    AVAILABLE_UNZIPPER = { .none }
-    print_note("No available program to unzip files, you might need to install unzip or tar", .Warn)
-  }
-}
-
-free_all_globals :: proc()
-{
-  delete(TOOLS_DIR)
-  delete(STLIB_ROOT)
-  delete(BUILD_EXAMPLE_SCRIPT)
-  delete(PREFLASH_CHECK_SCRIPT)
-  delete(INIT_SCRIPT)
-  delete(STLIB_BUILD_SCRIPT)
-  delete(STLIB_SIM_TESTS_SCRIPT)
-  delete(HARD_FAULT_ANALYSIS_SCRIPT)
-  delete(LATEST_ELF)
-  delete(REPO_ROOT)
-  strings.builder_destroy(&HELP_BANNER_BUILDER)
-}
+import command "hyper-command"
+import common "hyper-common"
+import platform "hyper-platform"
 
 ToolStatus :: struct {
   path: string,
@@ -415,10 +117,10 @@ clt_root_candidates :: proc(version: string = "") -> [dynamic]string
   version_patterns := make([dynamic]string, context.temp_allocator)
   candidates := make([dynamic]string, context.allocator)
   defer delete(candidates)
-  if DEFAULT_CLT_ROOT != "" {
-    path, err := os.get_absolute_path(DEFAULT_CLT_ROOT, context.allocator)
+  if common.DEFAULT_CLT_ROOT != "" {
+    path, err := os.get_absolute_path(common.DEFAULT_CLT_ROOT, context.allocator)
     if err != nil {
-      fmt.eprintfln("Could not get abs path of %s: %v", DEFAULT_CLT_ROOT, err)
+      fmt.eprintfln("Could not get abs path of %s: %v", common.DEFAULT_CLT_ROOT, err)
       return candidates
     }
     append(&candidates, strings.clone(path, context.allocator))
@@ -474,7 +176,7 @@ clt_root_candidates :: proc(version: string = "") -> [dynamic]string
       }
     } else {
       program_files: string
-      getenv(&program_files, "ProgramFiles", "C:\\Program Files", context.temp_allocator)
+      common.getenv(&program_files, "ProgramFiles", "C:\\Program Files", context.temp_allocator)
       stm_stmcube_path, _ := os.join_path({program_files, "STMicroelectronics", "STM32Cube"}, context.temp_allocator)
       stm_path, _ := os.join_path({program_files, "STMicroelectronics"}, context.temp_allocator)
       base_dirs := []string {
@@ -551,7 +253,7 @@ parse_clt_version_from_path :: proc(path: string) -> string
 
 inspect_tool :: proc(name: string, version_args: []string, version_pattern: string) -> ToolStatus
 {
-  path := command_path(name)
+  path := common.command_path(name)
   version_line := ""
   if len(path) != 0 && len(version_args) != 0 {
     cmd := make([dynamic]string, context.temp_allocator)
@@ -596,7 +298,7 @@ infer_clt_root_from_tool :: proc(path: string, allocator := context.allocator) -
 
 clt_tool_status :: proc(relpath: string, version_args: []string, version_pattern: string) -> ToolStatus
 {
-  root_candidates := clt_root_candidates(DEFAULT_REQUIRED_CLT_VERSION)
+  root_candidates := clt_root_candidates(common.DEFAULT_REQUIRED_CLT_VERSION)
   defer {
     for candidate in root_candidates {
       delete(candidate)
@@ -677,70 +379,6 @@ inspect_clt :: proc() -> (ToolStatus, ToolStatus, string)
   return arm_gcc, programmer, clt_version
 }
 
-print_detail :: proc(label, value: string, flush := true)
-{
-  if !COLOR_ENABLED {
-    fmt.printfln("  %s: %s", label, value, flush = flush)
-  } else {
-    fmt.printfln("  " + ansi.CSI + ansi.FAINT + ansi.SGR + "%s:" + ansi.CSI + ansi.RESET + ansi.SGR + " %s",
-      label, value, flush = flush)
-  }
-}
-
-print_action :: proc(title: string, details: [][2]string)
-{
-  buf: [64]u8
-  dashcount := min(len(title), len(buf))
-  mem.set(&buf[0], '-', dashcount)
-  if !COLOR_ENABLED {
-    fmt.printfln("\n%s\n%.*s", title, dashcount, &buf[0])
-  } else {
-    fmt.printfln("\n" + ansi.CSI + ansi.FG_MAGENTA + ";" + ansi.BOLD + ansi.SGR + "%s" + ansi.CSI + ansi.RESET + ansi.SGR, title)
-    fmt.printfln(ansi.CSI + ansi.FAINT + ansi.SGR + "%s" + ansi.CSI + ansi.RESET + ansi.SGR, buf[:dashcount])
-  }
-
-  for lab_val in details {
-    label, _ := strings.replace(lab_val[0], "-", " ", -1, context.temp_allocator)
-    value := lab_val[1]
-    print_detail(label, value)
-  }
-}
-
-Hyper_Status :: enum {
-  Ok,
-  Wrong,
-  Warn,
-  Missing,
-  Info,
-}
-
-status_tag :: proc(status: Hyper_Status) -> string
-{
-  if COLOR_ENABLED {
-    switch status {
-      case .Ok: return ansi.CSI + ansi.FG_GREEN + ";" + ansi.SGR + "[ok]" + ansi.CSI + ansi.RESET + ansi.SGR
-      case .Wrong: return ansi.CSI + ansi.FG_RED + ";" + ansi.SGR + "[wrong]" + ansi.CSI + ansi.RESET + ansi.SGR
-      case .Warn: return ansi.CSI + ansi.FG_YELLOW + ";" + ansi.SGR + "[warn]" + ansi.CSI + ansi.RESET + ansi.SGR
-      case .Missing: return ansi.CSI + ansi.FG_YELLOW + ";" + ansi.SGR + "[missing]" + ansi.CSI + ansi.RESET + ansi.SGR
-      case .Info: return ansi.CSI + ansi.FG_CYAN + ";" + ansi.SGR + "[info]" + ansi.CSI + ansi.RESET + ansi.SGR
-    }
-  } else {
-    switch status {
-      case .Ok: return "[ok]"
-      case .Wrong: return "[wrong]"
-      case .Warn: return "[warn]"
-      case .Missing: return "[missing]"
-      case .Info: return "[info]"
-    }
-  }
-  return ""
-}
-
-print_note :: proc(message: string, status: Hyper_Status = .Info)
-{
-  fmt.printfln("  %s %s", status_tag(status), message)
-}
-
 installer_matches_version :: proc(path, version: string) -> bool
 {
   lower := strings.to_lower(path, context.temp_allocator)
@@ -775,7 +413,7 @@ get_clt_installer_candidates :: proc(version: string) -> [dynamic]string
   downloads_dir, _ := os.join_path({home_dir, "Downloads"}, context.temp_allocator)
   desktop_dir, _ := os.join_path({home_dir, "Desktop"}, context.temp_allocator)
   directories := []string{
-    REPO_ROOT,
+    common.REPO_ROOT,
     cwd,
     downloads_dir,
     desktop_dir,
@@ -840,87 +478,22 @@ get_clt_installer_candidates :: proc(version: string) -> [dynamic]string
   return candidates
 }
 
-print_command_context :: proc(cmd: []string, cwd: string)
-{
-  @static prev_dir: string = ""
-
-  if !COLOR_ENABLED {
-    fmt.printf("== Running ==\n" +
-                 "$")
-  } else {
-    fmt.printf(ansi.CSI + ansi.FG_BLUE + ";" + ansi.BOLD + ansi.SGR + 
-                 "== Running ==\n" + "$" + ansi.CSI + ansi.RESET + ansi.SGR)
-  }
-
-  if cwd != prev_dir {
-    fmt.printfln(" %s %v", cwd, cmd)
-    prev_dir = cwd
-  } else {
-    fmt.printfln(" %v", cmd)
-  }
-}
-
-exec_command :: proc(cmd: []string, cwd: string = REPO_ROOT, env: []string = nil, wait: bool = true) -> (os.Process, os.Process_State)
-{
-  print_command_context(cmd, cwd)
-  os.flush(os.stdout)
-  environment := env
-  if len(env) != 0 {
-    new_env := make([dynamic]string, context.temp_allocator)
-    cur_env, _ := os.environ(context.temp_allocator)
-    append(&new_env, ..cur_env[:])
-    append(&new_env, ..env[:])
-    environment = new_env[:]
-  }
-
-  desc := os.Process_Desc {
-    command = cmd,
-    working_dir = cwd,
-    env = environment,
-    stdin = os.stdin,
-    stdout = os.stdout,
-    stderr = os.stderr,
-  }
-  process, err := os.process_start(desc)
-  if err != nil {
-    fmt.eprintfln("Could not start process %v: %v", cmd, err)
-    return os.Process{}, os.Process_State{}
-  }
-
-  state: os.Process_State
-  if wait {
-    state, err = os.process_wait(process)
-    if err != nil {
-      fmt.eprintfln("Could not wait for process %v: %v", cmd, err)
-    }
-    return os.Process{}, state
-  } else {
-    return process, os.Process_State{}
-  }
-}
-
-run_command :: #force_inline proc(cmd: []string, cwd: string = REPO_ROOT, env: []string = nil) -> os.Process_State
-{
-  _, state := exec_command(cmd, cwd, env, wait = true)
-  return state
-}
-
 download_file :: proc(url, destination: string) -> bool
 {
   status: os.Process_State
   when ODIN_OS == .Windows {
-    status = run_command({
+    status = common.run_command({
       "powershell", "-NoProfile", "-Command",
       fmt.tprintf("Invoke-WebRequest -Uri %s -OutFile %s", url, destination),
     })
   } else {
     switch AVAILABLE_DOWNLOADER {
       case .curl: {
-        status = run_command({"curl", "-LsSf", url, "-o", destination})
+        status = common.run_command({"curl", "-LsSf", url, "-o", destination})
       }
 
       case .wget: {
-        status = run_command({"wget", "-q", "-O", destination, url})
+        status = common.run_command({"wget", "-q", "-O", destination, url})
       }
 
       case .none: fallthrough
@@ -938,15 +511,15 @@ download_file :: proc(url, destination: string) -> bool
 
 maybe_download_clt_installer :: proc(version: string) -> string
 {
-  if DEFAULT_CLT_DOWNLOAD_URL == "" {
+  if common.DEFAULT_CLT_DOWNLOAD_URL == "" {
     return ""
   }
 
-  suffix := os.ext(DEFAULT_CLT_DOWNLOAD_URL)
+  suffix := os.ext(common.DEFAULT_CLT_DOWNLOAD_URL)
   if suffix == "" {
     suffix = ".bin"
   }
-  download_dir, _ := os.join_path({REPO_ROOT, "out", "downloads"}, context.temp_allocator)
+  download_dir, _ := os.join_path({common.REPO_ROOT, "out", "downloads"}, context.temp_allocator)
   err := os.make_directory_all(download_dir)
   if err != nil {
     fmt.eprintfln("Could not make clt installer directory: %v", err)
@@ -954,10 +527,10 @@ maybe_download_clt_installer :: proc(version: string) -> string
   }
 
   destination, _ := os.join_path({download_dir, fmt.tprintf("stm32cubeclt-%s%s", version, suffix)}, context.temp_allocator)
-  print_detail("download url", DEFAULT_CLT_DOWNLOAD_URL)
-  print_detail("download dest", destination)
+  common.print_detail("download url", common.DEFAULT_CLT_DOWNLOAD_URL)
+  common.print_detail("download dest", destination)
 
-  if !download_file(DEFAULT_CLT_DOWNLOAD_URL, destination) {
+  if !download_file(common.DEFAULT_CLT_DOWNLOAD_URL, destination) {
     return ""
   }
   return destination
@@ -967,12 +540,12 @@ extract_all_from_zip :: proc(filename, dest: string) -> bool
 {
   status: os.Process_State
   when ODIN_OS == .Windows {
-    status = run_command({"powershell", "Expand-Archive", "-LiteralPath", filename, "-DestinationPath", dest})
+    status = common.run_command({"powershell", "Expand-Archive", "-LiteralPath", filename, "-DestinationPath", dest})
   } else {
     if .tar in AVAILABLE_UNZIPPER {
-      status = run_command({"tar", "-xvf", filename, "-C", dest})
+      status = common.run_command({"tar", "-xvf", filename, "-C", dest})
     } else if .unzip in AVAILABLE_UNZIPPER {
-      status = run_command({"unzip", filename, "-d", dest})
+      status = common.run_command({"unzip", filename, "-d", dest})
     } else {
       fmt.eprintln("No available unzip programs, please install unzip or tar")
       return false
@@ -987,8 +560,8 @@ extract_all_from_zip :: proc(filename, dest: string) -> bool
 extract_all_from_tar :: proc(filename, dest: string) -> bool
 {
   status: os.Process_State
-  if .tar in AVAILABLE_UNZIPPER {
-    status = run_command({"tar", "-xvf", filename, "-C", dest})
+  if .tar in common.AVAILABLE_UNZIPPER {
+    status = common.run_command({"tar", "-xvf", filename, "-C", dest})
   } else {
     fmt.eprintln("No available .tar.gz/.tgz extraction programs, please install tar")
     return false
@@ -1135,11 +708,11 @@ run_clt_installer :: proc(installer: string) -> bool
 {
   status: os.Process_State
   when ODIN_OS == .Darwin {
-    status = run_command({"sudo", "installer", "-pkg", installer, "-target", "/"})
+    status = common.run_command({"sudo", "installer", "-pkg", installer, "-target", "/"})
   } else when ODIN_OS == .Windows {
-    status = run_command({installer})
+    status = common.run_command({installer})
   } else when ODIN_OS == .Linux {
-    status = run_command({"sudo", "sh", installer})
+    status = common.run_command({"sudo", "sh", installer})
   }
   return status.exit_code == 0
 }
@@ -1178,34 +751,34 @@ version_is_greater_eq :: proc(v, req: string) -> bool
 ensure_required_clt :: proc() -> bool
 {
   arm_gcc, programmer, clt_version := inspect_clt()
-  if version_is_greater_eq(clt_version, DEFAULT_REQUIRED_CLT_VERSION) {
-    print_action("STM32CubeCLT", {{"version", clt_version}, {"status", "ready"}})
+  if version_is_greater_eq(clt_version, common.DEFAULT_REQUIRED_CLT_VERSION) {
+    common.print_action("STM32CubeCLT", {{"version", clt_version}, {"status", "ready"}})
     if arm_gcc.path != "" {
-      print_detail("arm gcc", arm_gcc.path)
+      common.print_detail("arm gcc", arm_gcc.path)
     }
     if programmer.path != "" {
-      print_detail("programmer", programmer.path)
+      common.print_detail("programmer", programmer.path)
     }
-    print_note("required STM32CubeCLT is already installed", .Ok)
+    common.print_note("required STM32CubeCLT is already installed", .Ok)
     return true
   }
 
-  print_action("STMCubeCLT", {
-    {"expected at least", DEFAULT_REQUIRED_CLT_VERSION},
+  common.print_action("STMCubeCLT", {
+    {"expected at least", common.DEFAULT_REQUIRED_CLT_VERSION},
     {"detected", clt_version if clt_version != "" else "missing"},
     {"host", ODIN_OS_STRING},
   })
 
   installer: string
-  if DEFAULT_CLT_INSTALLER != "" {
-    installer, _ = os.get_absolute_path(DEFAULT_CLT_INSTALLER, context.allocator)
+  if common.DEFAULT_CLT_INSTALLER != "" {
+    installer, _ = os.get_absolute_path(common.DEFAULT_CLT_INSTALLER, context.allocator)
   } else {
-    candidates := get_clt_installer_candidates(DEFAULT_REQUIRED_CLT_VERSION)
+    candidates := get_clt_installer_candidates(common.DEFAULT_REQUIRED_CLT_VERSION)
     defer delete(candidates)
     if len(candidates) != 0 {
       installer = candidates[0]
     } else {
-      installer = maybe_download_clt_installer(DEFAULT_REQUIRED_CLT_VERSION)
+      installer = maybe_download_clt_installer(common.DEFAULT_REQUIRED_CLT_VERSION)
     }
   }
 
@@ -1216,16 +789,19 @@ ensure_required_clt :: proc() -> bool
       "(release note: %s) and place it in ~/Downloads,\n" +
       "or set HYPER_STM32CLT_INSTALLER to the installer path,\n" +
       "or set HYPER_STM32CLT_DOWNLOAD_URL to a direct installer URL.\n",
-      DEFAULT_REQUIRED_CLT_VERSION, CLT_PRODUCT_PAGE, CLT_RELEASE_NOTE)
+      common.DEFAULT_REQUIRED_CLT_VERSION,
+      common.CLT_PRODUCT_PAGE,
+      common.CLT_RELEASE_NOTE,
+    )
     return false
   }
   defer delete(installer)
 
-  print_detail("installer", installer)
+  common.print_detail("installer", installer)
   installers, cleanup_dir := prepare_clt_installers(installer)
   fail := false
   for inst in installers {
-    print_detail("install step", inst)
+    common.print_detail("install step", inst)
     if !run_clt_installer(inst) {
       fmt.eprintfln("Could not run install step %s correctly", inst)
       fail = true
@@ -1235,12 +811,12 @@ ensure_required_clt :: proc() -> bool
   if fail { return false }
 
   _, _, installed_version := inspect_clt()
-  if version_is_greater_eq(installed_version, DEFAULT_REQUIRED_CLT_VERSION) {
+  if version_is_greater_eq(installed_version, common.DEFAULT_REQUIRED_CLT_VERSION) {
     fmt.eprintfln("STM32CubeCLT installation completed but detected version is %s",
                   installed_version if installed_version != "" else "missing")
     return false
   }
-  print_note(fmt.tprintf("STM32CubeCLT %s installed", DEFAULT_REQUIRED_CLT_VERSION), .Ok)
+  common.print_note(fmt.tprintf("STM32CubeCLT %s installed", common.DEFAULT_REQUIRED_CLT_VERSION), .Ok)
   return true
 }
 
@@ -1267,20 +843,20 @@ ensure_required_toolchain :: proc(require_cmake := true) -> bool
     "arm-none-eabi-ld",
   }
   for tool in armtools_search {
-    path := command_path(tool, context.temp_allocator)
+    path := common.command_path(tool, context.temp_allocator)
     if !check_path(path, tool) {
       ok = false
     }
   }
 
-  gccpath := command_path("gcc", context.temp_allocator)
-  clangpath := command_path("clang", context.temp_allocator)
+  gccpath := common.command_path("gcc", context.temp_allocator)
+  clangpath := common.command_path("clang", context.temp_allocator)
   if gccpath == "" && clangpath == "" {
     check_path("", "gcc or clang")
     ok = false
   }
 
-  gitpath := command_path("git", context.temp_allocator)
+  gitpath := common.command_path("git", context.temp_allocator)
   if !check_path(gitpath, "git") {
     ok = false
   }
@@ -1290,7 +866,7 @@ ensure_required_toolchain :: proc(require_cmake := true) -> bool
     "ninja",
   }
   for tool in cmaketools_search {
-    path := command_path(tool, context.temp_allocator)
+    path := common.command_path(tool, context.temp_allocator)
     if !check_path(path, tool, !require_cmake) {
       ok = false
     }
@@ -1318,7 +894,7 @@ known_uv_paths :: proc(allocator := context.allocator) -> []string
 
 uv_executable_path :: proc() -> string
 {
-  path := command_path("uv")
+  path := common.command_path("uv")
   if path != "" { return path }
   candidates := known_uv_paths(context.temp_allocator)
   if len(candidates) != 0 { return candidates[0] }
@@ -1327,8 +903,8 @@ uv_executable_path :: proc() -> string
 
 uv_install_url :: proc() -> string
 {
-  if DEFAULT_UV_VERSION != "" {
-    return fmt.tprintf("https://astral.sh/uv/%s/install.sh", DEFAULT_UV_VERSION)
+  if common.DEFAULT_UV_VERSION != "" {
+    return fmt.tprintf("https://astral.sh/uv/%s/install.sh", common.DEFAULT_UV_VERSION)
   }
   return "https://astral.sh/uv/install.sh"
 }
@@ -1338,42 +914,42 @@ ensure_uv :: proc() -> string
   uv_path := uv_executable_path()
   if uv_path != "" {
     version_line := read_command_first_line({uv_path, "--version"})
-    print_action("uv", {{"status", "ready"}})
-    print_detail("binary", uv_path)
+    common.print_action("uv", {{"status", "ready"}})
+    common.print_detail("binary", uv_path)
     if version_line != "" {
-      print_detail("version", version_line)
+      common.print_detail("version", version_line)
     }
-    print_note("uv is available", .Ok)
+    common.print_note("uv is available", .Ok)
     return uv_path
   }
 
-  print_action("uv", {
+  common.print_action("uv", {
     {"status", "installing"},
     {"host", ODIN_OS_STRING},
   })
 
   when ODIN_OS == .Windows {
     cmd := []string{"powershell", "-ExecutionPolicy", "ByPass", "-c", "irm https://astral.sh/uv/install.ps1 | iex"}
-    status := run_command(cmd)
+    status := common.run_command(cmd)
     if status.exit_code != 0 {
-      print_note("uv install failed", .Wrong)
+      common.print_note("uv install failed", .Wrong)
       return ""
     } else {
-      print_note("uv install succeeded", .Ok)
-      print_note("please rerun the program from a new command prompt to use the new PATH", .Warn)
+      common.print_note("uv install succeeded", .Ok)
+      common.print_note("please rerun the program from a new command prompt to use the new PATH", .Warn)
       os.exit(0)
     }
     return ""
   }
 
   install_url := uv_install_url()
-  print_detail("source", install_url)
+  common.print_detail("source", install_url)
 
   tmpdir, _ := os.make_directory_temp(".", "hyper-uv-install-", context.temp_allocator)
   script_name := "install.sh"
   installer, _ := os.join_path({tmpdir, script_name}, context.temp_allocator)
   download_file(install_url, installer)
-  state := run_command({"sh", installer}, env = {"UV_NO_MODIFY_PATH=1"})
+  state := common.run_command({"sh", installer}, env = {"UV_NO_MODIFY_PATH=1"})
   os.remove_all(tmpdir)
   if state.exit_code != 0 {
     fmt.eprintfln("Failed to install uv. Exit code: %d", state.exit_code)
@@ -1382,196 +958,61 @@ ensure_uv :: proc() -> string
 
   uv_path = uv_executable_path()
   if uv_path == "" {
-    fmt.eprintfln("uv installation completed but the binary is still not visible. See %s", UV_INSTALL_PAGE)
+    fmt.eprintfln("uv installation completed but the binary is still not visible. See %s", common.UV_INSTALL_PAGE)
     return ""
   }
 
   version_line := read_command_first_line({uv_path, "--version"})
-  print_detail("binary", uv_path)
+  common.print_detail("binary", uv_path)
   if version_line != "" {
-    print_detail("version", version_line)
+    common.print_detail("version", version_line)
   }
-  print_note("uv installed", .Ok)
+  common.print_note("uv installed", .Ok)
   return uv_path
 }
 
 virtual_python_path :: proc(virt_dir: string, allocator := context.temp_allocator) -> string
 {
   when ODIN_OS == .Windows {
-    path, _ := os.join_path({REPO_ROOT, virt_dir, "Scripts", "python.exe"}, context.temp_allocator)
+    path, _ := os.join_path({common.REPO_ROOT, virt_dir, "Scripts", "python.exe"}, context.temp_allocator)
     if os.exists(path) {
       return strings.clone(path, allocator)
     }
-    path, _ = os.join_path({REPO_ROOT, virt_dir, "bin", "python.exe"}, context.temp_allocator)
+    path, _ = os.join_path({common.REPO_ROOT, virt_dir, "bin", "python.exe"}, context.temp_allocator)
     if os.exists(path) {
       return strings.clone(path, allocator)
     }
-    fmt.eprintfln("Could not find virtual python path in {{%s, %s, Scripts|bin, python.exe}}", REPO_ROOT, virt_dir)
+    fmt.eprintfln("Could not find virtual python path in {{%s, %s, Scripts|bin, python.exe}}", common.REPO_ROOT, virt_dir)
     return strings.clone("", allocator)
   } else {
-    path, _ := os.join_path({REPO_ROOT, virt_dir, "bin", "python"}, allocator)
+    path, _ := os.join_path({common.REPO_ROOT, virt_dir, "bin", "python"}, allocator)
     return path
   }
 }
 
 setup_python_env_with_uv :: proc(uv_path: string)
 {
-  venv_path, _ := os.join_path({REPO_ROOT, "virtual"}, context.temp_allocator)
-  requirements_path, _ := os.join_path({REPO_ROOT, "requirements.txt"}, context.temp_allocator)
-  print_action("Python Env", {
+  venv_path, _ := os.join_path({common.REPO_ROOT, "virtual"}, context.temp_allocator)
+  requirements_path, _ := os.join_path({common.REPO_ROOT, "requirements.txt"}, context.temp_allocator)
+  common.print_action("Python Env", {
     {"tool", "uv"},
     {"venv", venv_path},
   })
   python_path := virtual_python_path("virtual")
   if os.exists(python_path) {
-    print_note("virtual environment already exists, skipping creation", .Info)
+    common.print_note("virtual environment already exists, skipping creation", .Info)
   } else {
-    run_command({uv_path, "venv", venv_path})
+    common.run_command({uv_path, "venv", venv_path})
     python_path = virtual_python_path("virtual")
   }
-  run_command({uv_path, "pip", "install", "--python", python_path, "-r", requirements_path})
-  print_note("python environment ready", .Ok)
-}
-
-ensure_file :: proc(path, label: string) -> bool
-{
-  if !os.is_file(path) {
-    fmt.eprintfln("%s not found in path: %s", label, path)
-    return false
-  }
-  return true
-}
-
-sanitize_path_fragment :: proc(name: string) -> string {
-  builder := strings.builder_make(context.temp_allocator)
-  for r in name {
-    if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
-      strings.write_rune(&builder, r)
-    } else {
-      strings.write_byte(&builder, '_')
-    }
-  }
-  return strings.to_lower(strings.to_string(builder), context.allocator)
-}
-
-normalize_example_macro :: proc(input: string) -> string {
-  lower := strings.to_lower(input, context.temp_allocator)
-  if lower == "main" || lower == "default" {
-      return "MAIN"
-  }
-  base := input
-  if strings.has_prefix(lower, "example_") {
-    base = input[len("example_"):]
-  }
-  underscored, _ := strings.replace_all(base, "-", "_", context.temp_allocator)
-  normalized := strings.to_upper(underscored, context.temp_allocator)
-  return strings.concatenate({"EXAMPLE_", normalized})
-}
-
-normalize_test_macro :: proc(input: string) -> string {
-  lower := strings.to_lower(input, context.temp_allocator)
-  // If it's a plain number, just wrap it
-  if _, ok := strconv.parse_int(input); ok {
-    return strings.concatenate({"TEST_", input})
-  }
-  base := input
-  if strings.has_prefix(lower, "test_") {
-    base = input[len("test_"):]
-  }
-  underscored, _ := strings.replace_all(base, "-", "_", context.temp_allocator)
-  normalized := strings.to_upper(underscored, context.temp_allocator)
-  return strings.concatenate({"TEST_", normalized})
-}
-
-collect_examples :: proc() -> (macros: [dynamic]string, file_map: map[string]string) {
-  examples_dir, _ := os.join_path({REPO_ROOT, "Core", "Src", "Examples"}, context.temp_allocator)
-  pattern, _ := os.join_path({examples_dir, "*.cpp"}, context.temp_allocator)
-  files, err := os.glob(pattern, context.temp_allocator)
-  if err != nil {
-    return
-  }
-
-  macro_pattern := `EXAMPLE_[A-Z0-9_]+`
-  file_map = make(map[string]string, context.allocator)
-
-  for file in files {
-    data, read_err := os.read_entire_file(file, context.temp_allocator)
-    if read_err != nil {
-      continue
-    }
-    text := string(data)
-
-    it, iter_err := regex.create_iterator(text, macro_pattern, {})
-    if iter_err != nil {
-      fmt.eprintfln("Could not create iterator for %s: %v", file, iter_err)
-      continue
-    }
-    defer regex.destroy_iterator(it)
-
-    for {
-      cap, _, ok := regex.match_iterator(&it)
-      if !ok {
-        break
-      }
-      macro := cap.groups[0]
-      if _, exists := file_map[macro]; !exists {
-        file_map[macro] = file
-        append(&macros, macro)
-      }
-      regex.destroy_capture(cap)
-    }
-  }
-  return
-}
-
-find_example_file :: proc(example_macro: string) -> (file_path: string, ok: bool) {
-  macros, file_map := collect_examples()
-  defer delete(macros)
-  defer delete(file_map)
-  path, exists := file_map[example_macro]
-  return path, exists
-}
-
-collect_tests_for_file :: proc(file_path: string) -> [dynamic]string {
-  if file_path == "" {
-    return {}
-  }
-  data, read_err := os.read_entire_file(file_path, context.temp_allocator)
-  if read_err != nil {
-    return {}
-  }
-  text := string(data)
-  test_pattern := `TEST_[A-Z0-9_]+`
-
-  tests := make([dynamic]string, context.allocator)
-  seen := make(map[string]bool, context.allocator)
-
-  it, err := regex.create_iterator(text, test_pattern, {})
-  if err != nil {
-    fmt.eprintfln("Could not create iterator for %s: %v", file_path, err)
-    return tests
-  }
-  defer regex.destroy_iterator(it)
-
-  for {
-    cap, _, ok := regex.match_iterator(&it)
-    if !ok {
-      break
-    }
-    test_macro := cap.groups[0]
-    if !seen[test_macro] {
-      seen[test_macro] = true
-      append(&tests, test_macro)
-    }
-    regex.destroy_capture(cap)
-  }
-  return tests
+  common.run_command({uv_path, "pip", "install", "--python", python_path, "-r", requirements_path})
+  common.print_note("python environment ready", .Ok)
 }
 
 resolve_flash_method :: proc(req: cmdline.Hyper_FlashMethod) -> cmdline.Hyper_FlashMethod
 {
-  found_stm32prog := command_path("STM32_Programmer_CLI", context.temp_allocator) != ""
-  found_openocd := command_path("openocd", context.temp_allocator) != ""
+  found_stm32prog := common.command_path("STM32_Programmer_CLI", context.temp_allocator) != ""
+  found_openocd := common.command_path("openocd", context.temp_allocator) != ""
   if req != .auto {
     if req == .stm32prog && !found_stm32prog {
       fmt.eprintln("STM32_Programmer_CLI is not available in PATH.")
@@ -1592,17 +1033,17 @@ resolve_flash_method :: proc(req: cmdline.Hyper_FlashMethod) -> cmdline.Hyper_Fl
 run_preflash_check :: proc(skip_preflight: bool) -> bool
 {
   if skip_preflight {
-    print_note("preflight skipped", .Warn)
+    common.print_note("preflight skipped", .Warn)
     return true
   }
-  ensure_file(PREFLASH_CHECK_SCRIPT, "preflash helper")
-  target, _ := os.join_path({REPO_ROOT, "out", "build"}, context.temp_allocator)
-  print_action("Preflight", {{"target", target}})
-  status := run_command({"python3", PREFLASH_CHECK_SCRIPT, target})
+  common.ensure_file(common.PREFLASH_CHECK_SCRIPT, "preflash helper")
+  target, _ := os.join_path({common.REPO_ROOT, "out", "build"}, context.temp_allocator)
+  common.print_action("Preflight", {{"target", target}})
+  status := common.run_command({"python3", common.PREFLASH_CHECK_SCRIPT, target})
   if status.exit_code == 0 {
-    print_note("preflight passed", .Ok)
+    common.print_note("preflight passed", .Ok)
   } else {
-    print_note(fmt.tprintf("preflight failed. Exit code: %d", status.exit_code), .Wrong)
+    common.print_note(fmt.tprintf("preflight failed. Exit code: %d", status.exit_code), .Wrong)
   }
   return status.exit_code == 0
 }
@@ -1610,16 +1051,16 @@ run_preflash_check :: proc(skip_preflight: bool) -> bool
 flash_elf :: proc(elf: string, method: cmdline.Hyper_FlashMethod, verify, skip_preflight: bool) -> bool
 {
   elf := elf
-  if elf == "" { elf = LATEST_ELF }
-  if !ensure_file(elf, "Elf image") { return false }
+  if elf == "" { elf = common.LATEST_ELF }
+  if !common.ensure_file(elf, "Elf image") { return false }
   resolved_method := method
-  if method == .none { resolved_method = DEFAULT_FLASH_METHOD }
+  if method == .none { resolved_method = common.DEFAULT_FLASH_METHOD }
   resolved_method = resolve_flash_method(resolved_method)
   if resolved_method == .auto || resolved_method == .none {
     fmt.eprintfln("Could not resolve flash method")
     return false
   }
-  print_action("Flash", {
+  common.print_action("Flash", {
     {"elf", elf},
     {"method", fmt.tprint(resolved_method)},
     {"verify", "yes" if verify else "no"},
@@ -1633,35 +1074,35 @@ flash_elf :: proc(elf: string, method: cmdline.Hyper_FlashMethod, verify, skip_p
       append(&cmd, "-v")
     }
     append(&cmd, "-rst")
-    status := run_command(cmd[:])
+    status := common.run_command(cmd[:])
     if status.exit_code == 0 {
-      print_note("flash completed", .Ok)
+      common.print_note("flash completed", .Ok)
     } else {
-      print_note(fmt.tprintf("flash failed. Exit code: %d", status.exit_code), .Wrong)
+      common.print_note(fmt.tprintf("flash failed. Exit code: %d", status.exit_code), .Wrong)
     }
     return true
   }
 
-  stlink_cfg, _ := os.join_path({REPO_ROOT, ".vscode", "stlink.cfg"}, context.temp_allocator)
-  stm_cfg, _ := os.join_path({REPO_ROOT, ".vscode", "stm32h7x.cfg"}, context.temp_allocator)
+  stlink_cfg, _ := os.join_path({common.REPO_ROOT, ".vscode", "stlink.cfg"}, context.temp_allocator)
+  stm_cfg, _ := os.join_path({common.REPO_ROOT, ".vscode", "stm32h7x.cfg"}, context.temp_allocator)
   append(&cmd, "openocd", "-f", stlink_cfg, stm_cfg)
   if verify {
     verify_cmd := cmd
     append(&verify_cmd, "-c", fmt.tprintf("program %s verify reset exit", elf))
-    status := run_command(verify_cmd[:])
+    status := common.run_command(verify_cmd[:])
     if status.exit_code == 0 {
-      print_note("flash completed", .Ok)
+      common.print_note("flash completed", .Ok)
       return true
     }
-    print_note("OpenOCD verify failed, retrying without verify", .Warn)
+    common.print_note("OpenOCD verify failed, retrying without verify", .Warn)
   }
 
   append(&cmd, "-c", fmt.tprintf("program %s reset exit", elf))
-  status := run_command(cmd[:])
+  status := common.run_command(cmd[:])
   if status.exit_code == 0 {
-    print_note("flash completed", .Ok)
+    common.print_note("flash completed", .Ok)
   } else {
-    print_note(fmt.tprintf("flash failed. Exit code: %d", status.exit_code), .Wrong)
+    common.print_note(fmt.tprintf("flash failed. Exit code: %d", status.exit_code), .Wrong)
   }
   return status.exit_code == 0
 }
@@ -1683,7 +1124,7 @@ find_serial_ports :: proc() -> []string
   }
 
   ports := make([dynamic]string, context.temp_allocator)
-  for pat in SERIAL_PATTERNS {
+  for pat in common.SERIAL_PATTERNS {
     matches, _ := os.glob(pat, context.temp_allocator)
     for mat in matches {
       if !slice.contains(ports[:], mat) {
@@ -1719,7 +1160,7 @@ find_serial_ports :: proc() -> []string
 
 choose_serial_port :: proc(req: string) -> string
 {
-  explicit := req if req != "" else DEFAULT_UART_PORT
+  explicit := req if req != "" else common.DEFAULT_UART_PORT
   if explicit != "" && explicit != "auto" {
     return explicit
   }
@@ -1762,8 +1203,8 @@ choose_serial_port :: proc(req: string) -> string
 
 resolve_uart_tool :: proc(req: cmdline.Hyper_UartTool) -> cmdline.Hyper_UartTool
 {
-  tio_found := command_path("tio", context.temp_allocator) != ""
-  cu_found := command_path("cu", context.temp_allocator) != ""
+  tio_found := common.command_path("tio", context.temp_allocator) != ""
+  cu_found := common.command_path("cu", context.temp_allocator) != ""
   if req != .auto {
     if (req == .tio && !tio_found) || (req == .cu && !cu_found) {
       fmt.eprintfln("UART tool '%v' is not available in PATH.", req)
@@ -1781,11 +1222,11 @@ open_uart :: proc(port: string, baud: int, tool: cmdline.Hyper_UartTool) -> bool
 {
   baud := baud
   resolved_port := port
-  if port == "" { resolved_port = DEFAULT_UART_PORT }
+  if port == "" { resolved_port = common.DEFAULT_UART_PORT }
   resolved_port = choose_serial_port(resolved_port)
 
   resolved_tool := tool
-  if tool == .none { resolved_tool = DEFAULT_UART_TOOL }
+  if tool == .none { resolved_tool = common.DEFAULT_UART_TOOL }
   resolved_tool = resolve_uart_tool(resolved_tool)
 
   if resolved_port == "" {
@@ -1797,13 +1238,13 @@ open_uart :: proc(port: string, baud: int, tool: cmdline.Hyper_UartTool) -> bool
     return false
   }
 
-  if baud == 0 { baud = DEFAULT_UART_BAUD }
-  print_action("UART", {
+  if baud == 0 { baud = common.DEFAULT_UART_BAUD }
+  common.print_action("UART", {
     {"tool", fmt.tprint(resolved_tool)},
     {"port", resolved_port},
     {"baud", fmt.tprint(baud)},
   })
-  print_note("opening interactive UART session", .Info)
+  common.print_note("opening interactive UART session", .Info)
 
   when ODIN_OS == .Windows {
     platform.open_uart(baud_rate = u32(baud), name = port)
@@ -1812,9 +1253,9 @@ open_uart :: proc(port: string, baud: int, tool: cmdline.Hyper_UartTool) -> bool
 
   // TODO: Inspect process info?
   if resolved_tool == .tio {
-    exec_command({"tio", "--baudrate", fmt.tprint(baud), resolved_port}, wait = true)
+    common.exec_command({"tio", "--baudrate", fmt.tprint(baud), resolved_port}, wait = true)
   } else if resolved_tool == .cu {
-    exec_command({"cu", "-l", resolved_port, "-s", fmt.tprint(baud)}, wait = true)
+    common.exec_command({"cu", "-l", resolved_port, "-s", fmt.tprint(baud)}, wait = true)
   } else {
     fmt.eprintfln("Unsupported UART tool %v", resolved_tool)
     return false
@@ -1874,11 +1315,11 @@ init_repo :: proc() -> bool
     // Give the filesystem a moment after previous git operations
     time.sleep(time.Millisecond * 100)
   }
-  print_note("Initializing ST-LIB submodules (git submodule update)...", .Info)
+  common.print_note("Initializing ST-LIB submodules (git submodule update)...", .Info)
   /*
     git submodule update --init --depth=1
   */
-  state = run_command({"git", "submodule", "update", "--init", "--depth=1"}, cwd = STLIB_ROOT)
+  state = common.run_command({"git", "submodule", "update", "--init", "--depth=1"}, cwd = common.STLIB_ROOT)
   if state.exit_code != 0 {
     fmt.eprintfln("Could not init submodules for ST-LIB")
     return false
@@ -1888,12 +1329,12 @@ init_repo :: proc() -> bool
     // Give the filesystem a moment after previous git operations
     time.sleep(time.Millisecond * 100)
   }
-  stm_root, _ := os.join_path({STLIB_ROOT, "STM32CubeH7"}, context.temp_allocator)
-  print_note("Initializing STM32CubeH7 submodules...", .Info)
+  stm_root, _ := os.join_path({common.STLIB_ROOT, "STM32CubeH7"}, context.temp_allocator)
+  common.print_note("Initializing STM32CubeH7 submodules...", .Info)
   /*
     git submodule update --init --depth=1 Drivers/STM32H7xx_HAL_Driver Drivers/CMSIS/Device/ST/STM32H7xx Drivers/BSP/Components/lan8742
   */
-  state = run_command({"git", "submodule", "update", "--init", "--depth=1",
+  state = common.run_command({"git", "submodule", "update", "--init", "--depth=1",
     "Drivers/STM32H7xx_HAL_Driver",
     "Drivers/CMSIS/Device/ST/STM32H7xx",
     "Drivers/BSP/Components/lan8742",
@@ -1903,7 +1344,7 @@ init_repo :: proc() -> bool
     return false
   }
 
-  print_note("Init complete", .Ok)
+  common.print_note("Init complete", .Ok)
   return true
 }
 
@@ -1911,7 +1352,7 @@ command_doctor :: proc() -> bool
 {
   section_title :: proc(title: string)
   {
-    if !COLOR_ENABLED {
+    if !common.COLOR_ENABLED {
       fmt.printfln("\n== %s ==", title)
     } else {
       fmt.printfln(ansi.CSI + ansi.BOLD + ";" + ansi.FG_CYAN + ansi.SGR + 
@@ -1921,7 +1362,7 @@ command_doctor :: proc() -> bool
 
   print_status_item :: proc(label, status, value: string, detail: string = "")
   {
-    if !COLOR_ENABLED {
+    if !common.COLOR_ENABLED {
       fmt.printfln("  {:12s} {:20s} {:s}", status, label, value)
     } else {
       fmt.printfln("  {:12s} " + 
@@ -1929,15 +1370,15 @@ command_doctor :: proc() -> bool
         " {:s}", status, label, value)
     }
     if detail != "" {
-      print_detail("detail", detail)
+      common.print_detail("detail", detail)
     }
   }
 
   section_title("Toolchain")
   if ensure_required_toolchain() {
-    print_note("installed correctly", .Ok)
+    common.print_note("installed correctly", .Ok)
   } else {
-    print_note("missing some tools", .Wrong)
+    common.print_note("missing some tools", .Wrong)
   }
 
   issues: [dynamic]string
@@ -1953,8 +1394,8 @@ command_doctor :: proc() -> bool
   }
   if clt_version == "" {
     append(&issues, "STM32CubeCLT version could not be inferred from tool paths")
-  } else if clt_version != DEFAULT_REQUIRED_CLT_VERSION {
-    append(&issues, fmt.tprintf("STM32CubeCLT %s detected, expected %s", clt_version, DEFAULT_REQUIRED_CLT_VERSION))
+  } else if clt_version != common.DEFAULT_REQUIRED_CLT_VERSION {
+    append(&issues, fmt.tprintf("STM32CubeCLT %s detected, expected %s", clt_version, common.DEFAULT_REQUIRED_CLT_VERSION))
   }
   if uv_path == "" {
     append(&issues, "uv is not installed")
@@ -1964,7 +1405,7 @@ command_doctor :: proc() -> bool
 
   buf: [32]u8
   mem.set(&buf[0], '=', 32)
-  if !COLOR_ENABLED {
+  if !common.COLOR_ENABLED {
     fmt.printfln("Hyper Doctor %v", overall_status)
     fmt.printfln("%s", string(buf[:]))
   } else {
@@ -1973,11 +1414,11 @@ command_doctor :: proc() -> bool
   }
 
   section_title("Environment")
-  print_detail("repo", REPO_ROOT)
-  print_detail("default preset", DEFAULT_PRESET)
-  print_detail("default flash", fmt.tprint(DEFAULT_FLASH_METHOD))
-  print_detail("default baud", fmt.tprint(DEFAULT_UART_BAUD))
-  print_detail("latest elf", "present" if os.exists(LATEST_ELF) else "missing")
+  common.print_detail("repo", common.REPO_ROOT)
+  common.print_detail("default preset", common.DEFAULT_PRESET)
+  common.print_detail("default flash", fmt.tprint(common.DEFAULT_FLASH_METHOD))
+  common.print_detail("default baud", fmt.tprint(common.DEFAULT_UART_BAUD))
+  common.print_detail("latest elf", "present" if os.exists(common.LATEST_ELF) else "missing")
 
   section_title("Toolchain")
   print_status_item(
@@ -1986,7 +1427,7 @@ command_doctor :: proc() -> bool
     arm_gcc.path if arm_gcc.path != "" else "not found",
   )
   if arm_gcc.version_line != "" {
-    print_detail("version", arm_gcc.version_line)
+    common.print_detail("version", arm_gcc.version_line)
   }
   print_status_item(
     "STM32_Programmer",
@@ -1994,22 +1435,25 @@ command_doctor :: proc() -> bool
     programmer.path if programmer.path != "" else "not found",
   )
   if programmer.version_line != "" {
-    print_detail("version", programmer.version_line)
+    common.print_detail("version", programmer.version_line)
   }
   print_status_item(
     "STM32CubeCLT",
     overall_status,
-    fmt.tprintf("detected=%s expected=%s", clt_version if clt_version != "" else "unknown", DEFAULT_REQUIRED_CLT_VERSION),
+    fmt.tprintf("detected=%s expected=%s",
+      clt_version if clt_version != "" else "unknown",
+      common.DEFAULT_REQUIRED_CLT_VERSION,
+    ),
   )
 
   for issue in issues {
-    print_note(issue, .Wrong)
+    common.print_note(issue, .Wrong)
   }
 
   section_title("Host Tools")
   tools := []string{"python3", "cmake", "ninja", "openocd", "tio", "cu", "odin"}
   for tool in tools {
-    path := command_path(tool, context.temp_allocator)
+    path := common.command_path(tool, context.temp_allocator)
     if path != "" {
       print_status_item(tool, "ok", path)
     } else {
@@ -2021,7 +1465,7 @@ command_doctor :: proc() -> bool
     uv_path if uv_path != "" else "not found",
   )
   if uv_version != "" {
-    print_detail("version", uv_version)
+    common.print_detail("version", uv_version)
   }
 
   resolved_uart_tool := resolve_uart_tool(.auto)
@@ -2036,56 +1480,56 @@ command_doctor :: proc() -> bool
   } else {
     print_status_item("serial ports", "ok", fmt.tprint(len(ports), "detected"))
     for port in ports {
-      print_detail("port", port)
+      common.print_detail("port", port)
     }
   }
 
   section_title("Repo Helpers")
   print_status_item(
     "stlib build.py",
-    "ok" if os.exists(STLIB_BUILD_SCRIPT) else "missing",
-    STLIB_BUILD_SCRIPT,
+    "ok" if os.exists(common.STLIB_BUILD_SCRIPT) else "missing",
+    common.STLIB_BUILD_SCRIPT,
   )
   print_status_item(
     "stlib sim tests",
-    "ok" if os.exists(STLIB_SIM_TESTS_SCRIPT) else "missing",
-    STLIB_SIM_TESTS_SCRIPT,
+    "ok" if os.exists(common.STLIB_SIM_TESTS_SCRIPT) else "missing",
+    common.STLIB_SIM_TESTS_SCRIPT,
   )
   print_status_item(
     "hard fault tool",
-    "ok" if os.exists(HARD_FAULT_ANALYSIS_SCRIPT) else "missing",
-    HARD_FAULT_ANALYSIS_SCRIPT,
+    "ok" if os.exists(common.HARD_FAULT_ANALYSIS_SCRIPT) else "missing",
+    common.HARD_FAULT_ANALYSIS_SCRIPT,
   )
 
   section_title("Summary")
   if len(issues) != 0 {
-    print_note("doctor failed", .Wrong)
+    common.print_note("doctor failed", .Wrong)
   } else {
-    print_note("doctor passed", .Ok)
+    common.print_note("doctor passed", .Ok)
   }
   return len(issues) == 0
 }
 
 command_examples :: proc(examples: ^cmdline.Hyper_ExamplesCommand) -> bool
 {
-  if !ensure_file(BUILD_EXAMPLE_SCRIPT, "build-example helper") {
+  if !common.ensure_file(common.BUILD_EXAMPLE_SCRIPT, "build-example helper") {
     return false
   }
 
   // TODO: replace examples script...
   if examples.subcommand == .list {
-    print_action("Examples", {{"mode", "list"}})
-    run_command({BUILD_EXAMPLE_SCRIPT, "--list"})
+    common.print_action("Examples", {{"mode", "list"}})
+    common.run_command({common.BUILD_EXAMPLE_SCRIPT, "--list"})
   } else if examples.subcommand == .tests {
     if examples.example == "" {
       fmt.printfln("Missing example flag, required if using %s examples tests", os.args[0])
       return false
     }
-    print_action("Examples", {
+    common.print_action("Examples", {
       {"mode", "tests"},
       {"example", examples.example},
     })
-    run_command({BUILD_EXAMPLE_SCRIPT, "--list-tests", examples.example})
+    common.run_command({common.BUILD_EXAMPLE_SCRIPT, "--list-tests", examples.example})
   }
   return true
 }
@@ -2097,7 +1541,7 @@ command_run :: proc(run: ^cmdline.Hyper_RunCommand) -> bool
   fmt.println(ansi.CSI + ansi.BOLD + ansi.SGR + "Hyper Run" + ansi.CSI + ansi.RESET + ansi.SGR)
   fmt.printfln(ansi.CSI + ansi.FAINT + ansi.SGR + "%.*s", ansi.CSI + ansi.RESET + ansi.SGR, 16, &buf[0])
   inject_at(&run.overflow, 0, run.extra_cxx_flags)
-  build_ok := run_build_example(
+  build_ok := command.run_build_example(
     example = run.example,
     test = run.test,
     no_test = run.no_test,
@@ -2123,25 +1567,25 @@ command_run :: proc(run: ^cmdline.Hyper_RunCommand) -> bool
       return false
     }
   } else {
-    print_note("run completed", .Ok)
+    common.print_note("run completed", .Ok)
   }
   return true
 }
 
 command_hardfault_analysis :: proc() -> bool
 {
-  if !ensure_file(HARD_FAULT_ANALYSIS_SCRIPT, "hard fault analysis helper") {
+  if !common.ensure_file(common.HARD_FAULT_ANALYSIS_SCRIPT, "hard fault analysis helper") {
     return false
   }
-  print_action("Hard Fault Analysis", {
-    {"script", HARD_FAULT_ANALYSIS_SCRIPT},
-    {"elf", LATEST_ELF},
+  common.print_action("Hard Fault Analysis", {
+    {"script", common.HARD_FAULT_ANALYSIS_SCRIPT},
+    {"elf", common.LATEST_ELF},
   })
-  status := run_command({"python3", HARD_FAULT_ANALYSIS_SCRIPT}, cwd = REPO_ROOT)
+  status := common.run_command({"python3", common.HARD_FAULT_ANALYSIS_SCRIPT}, cwd = common.REPO_ROOT)
   if status.exit_code == 0 {
-    print_note("hard fault analysis completed", .Ok)
+    common.print_note("hard fault analysis completed", .Ok)
   } else {
-    print_note("hard fault analysis failed", .Wrong)
+    common.print_note("hard fault analysis failed", .Wrong)
   }
   return status.exit_code == 0
 }
@@ -2153,36 +1597,36 @@ command_stlib_build :: proc(stlib_build: ^cmdline.Hyper_StlibBuildCommand) -> bo
     return false
   }
 
-  ensure_file(STLIB_BUILD_SCRIPT, "ST-LIB build helper")
-  print_action("ST-LIB Build", {
+  common.ensure_file(common.STLIB_BUILD_SCRIPT, "ST-LIB build helper")
+  common.print_action("ST-LIB Build", {
     {"preset", stlib_build.preset},
     {"tests", "yes" if stlib_build.run_tests else "no"},
   })
   cmd := make([dynamic]string, context.temp_allocator)
-  append(&cmd, "python3", STLIB_BUILD_SCRIPT, "--preset", stlib_build.preset)
+  append(&cmd, "python3", common.STLIB_BUILD_SCRIPT, "--preset", stlib_build.preset)
   if stlib_build.run_tests {
     append(&cmd, "--run-tests")
   }
-  status := run_command(cmd[:], cwd = STLIB_ROOT)
+  status := common.run_command(cmd[:], cwd = common.STLIB_ROOT)
   if status.exit_code == 0 {
-    print_note("ST-LIB build completed", .Ok)
+    common.print_note("ST-LIB build completed", .Ok)
   } else {
-    print_note("ST-LIB build failed", .Wrong)
+    common.print_note("ST-LIB build failed", .Wrong)
   }
   return status.exit_code == 0
 }
 
 command_stlib_sim_tests :: proc() -> bool
 {
-  ensure_file(STLIB_SIM_TESTS_SCRIPT, "ST-LIB simulator test helper")
-  print_action("ST-LIB Sim Tests", {
-    {"script", STLIB_SIM_TESTS_SCRIPT},
+  common.ensure_file(common.STLIB_SIM_TESTS_SCRIPT, "ST-LIB simulator test helper")
+  common.print_action("ST-LIB Sim Tests", {
+    {"script", common.STLIB_SIM_TESTS_SCRIPT},
   })
-  status := run_command({STLIB_SIM_TESTS_SCRIPT}, cwd = STLIB_ROOT)
+  status := common.run_command({common.STLIB_SIM_TESTS_SCRIPT}, cwd = common.STLIB_ROOT)
   if status.exit_code == 0 {
-    print_note("ST-LIB sim tests completed", .Ok)
+    common.print_note("ST-LIB sim tests completed", .Ok)
   } else {
-    print_note("ST-LIB sim tests failed", .Wrong)
+    common.print_note("ST-LIB sim tests failed", .Wrong)
   }
   return status.exit_code == 0
 }
@@ -2224,7 +1668,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options) -> bool
 
     case .build: {
       inject_at(&cmd.build.overflow, 0, cmd.build.extra_cxx_flags)
-      ok = run_build_example(
+      ok = command.run_build_example(
         example = cmd.build.example,
         test = cmd.build.test,
         no_test = cmd.build.no_test,
@@ -2242,7 +1686,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options) -> bool
     }
 
     case .clean: {
-      ok = command_clean(&cmd.clean)
+      ok = command.run_clean(&cmd.clean)
     }
 
     case .run: {
@@ -2292,8 +1736,8 @@ main :: proc()
 	}
 
   platform.init()
-  setup_globals()
-  defer free_all_globals()
+  common.setup_globals()
+  defer common.free_all_globals()
 
   opts: cmdline.Hyper_Options
   if !cmdline.parse(&opts) {
@@ -2301,7 +1745,7 @@ main :: proc()
   }
 
   if !((opts.command == .version) && opts.version.quiet) {
-    platform.write_console_unicode(HELP_BANNER)
+    platform.write_console_unicode(common.HELP_BANNER)
     fmt.println()
   }
 
