@@ -15,6 +15,7 @@ import "core:strconv"
 import "core:text/regex"
 import "core:encoding/json"
 
+import cmdline "../hyper-cmdline"
 import common "../hyper-common"
 
 Hyper_Compile_Type :: enum {
@@ -905,6 +906,42 @@ build_objects_serial :: proc(cmd: ^[dynamic]string, binaryDir: string, includePa
   }
 
   return outputFiles, ok
+}
+
+run_build_from_build_command :: #force_inline proc(cmd: ^cmdline.Hyper_BuildCommand) -> bool
+{
+  return run_build_example(
+    example = cmd.example,
+    test = cmd.test,
+    no_test = cmd.no_test,
+    preset = cmd.preset,
+    board_name = cmd.board_name,
+    extra_cxx_flags = cmd.overflow[:] if cmd.extra_cxx_flags != "" else nil,
+    jobs = cmd.jobs,
+    use_script = cmd.use_script,
+    use_cmake = !cmd.dont_use_cmake,
+  )
+}
+
+run_build_from_run_command :: #force_inline proc(cmd: ^cmdline.Hyper_RunCommand) -> bool
+{
+  return run_build_example(
+    example = cmd.example,
+    test = cmd.test,
+    no_test = cmd.no_test,
+    preset = cmd.preset,
+    board_name = cmd.board_name,
+    extra_cxx_flags = cmd.overflow[:] if cmd.extra_cxx_flags != "" else nil,
+    jobs = cmd.jobs,
+    use_script = cmd.use_script,
+    use_cmake = !cmd.dont_use_cmake,
+  )
+}
+
+run_build :: proc {
+  run_build_from_build_command,
+  run_build_from_run_command,
+  run_build_example,
 }
 
 run_build_example :: proc(example, test: string, no_test: bool, preset, board_name: string, extra_cxx_flags: []string, jobs: int, use_script := false, use_cmake := true) -> bool

@@ -1,4 +1,4 @@
-package hyper
+package hyper_common
 
 HYPER_VERSION_MAJOR :: "0"
 HYPER_VERSION_MINOR :: "3"

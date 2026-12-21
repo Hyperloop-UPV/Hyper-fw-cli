@@ -64,7 +64,7 @@ jobs:
       - name: Read version from version.odin
         id: version
         run: |
-          VERSION_FILE="version.odin"
+          VERSION_FILE="hyper-common/version.odin"
 
           if [ ! -f "$VERSION_FILE" ]; then
             echo "::error::Could not find $VERSION_FILE"
