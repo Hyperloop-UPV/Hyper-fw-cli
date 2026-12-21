@@ -329,7 +329,7 @@ run_cli :: proc(depth: int = 1) -> bool
   platform.enable_raw_mode()
   defer platform.disable_raw_mode()
 
-  fmt.println("Entering hyper cli, use 'exit' to quit")
+  fmt.println("Entering hyper cli, use 'exit' to quit; use 'history' to show current command history")
 
   cli_message_buf: [16]u8
   cli_message: string
@@ -358,6 +358,13 @@ run_cli :: proc(depth: int = 1) -> bool
 
     if cmd[0] == "exit" {
       break
+    }
+
+    if cmd[0] == "history" {
+      for s, i in history {
+        fmt.printfln("%d: %s", i, s)
+      }
+      continue
     }
 
     opts: cmdline.Hyper_Options
