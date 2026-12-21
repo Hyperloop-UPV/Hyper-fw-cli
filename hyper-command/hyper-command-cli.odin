@@ -52,14 +52,13 @@ get_line :: proc(history: ^[dynamic]string, allocator: mem.Allocator, prompt: st
 
   handle_csi :: proc(history: ^[dynamic]string, buf: ^[dynamic]byte,
     hist_saved: ^string, hist_idx: ^int,
-    cursor: ^int, final_ch: rune, prompt: string)
+    cursor: ^int, final_ch: rune, ctrl_mod: bool, prompt: string)
   {
     switch final_ch {
     // Up arrow
     case 'A':
       if hist_idx^ > 0 {
         if hist_idx^ == len(history) {
-          // save what was typed
           delete(hist_saved^)
           hist_saved^ = strings.clone_from(buf[:], context.allocator)
         }
@@ -88,9 +87,49 @@ get_line :: proc(history: ^[dynamic]string, allocator: mem.Allocator, prompt: st
         fmt.print(string(buf[:]))
       }
 
-    // Left arrow
+    // (optionally ctrl +) left arrow
     case 'D':
-      if cursor^ > 0 {
+      if ctrl_mod {
+        // ctrl + left
+        i := cursor^
+
+        // Skip trailing whitespace
+        for i > 0 {
+          r, rs := utf8.decode_last_rune(buf[:i])
+          if rs == 0 { break }
+          if r == ' ' || r == '\t' {
+            i -= rs
+          } else {
+            break
+          }
+        }
+
+        // Skip the word itself
+        for i > 0 {
+          r, rs := utf8.decode_last_rune(buf[:i])
+          if rs == 0 { break }
+          if r == ' ' || r == '\t' { break }
+          i -= rs
+        }
+
+        // Move the terminal cursor back one column per rune
+        moved_runes := 0
+        tmp := buf[i:cursor^]
+        for len(tmp) > 0 {
+          _, rs := utf8.decode_rune(tmp)
+          if rs == 0 { break }
+          tmp = tmp[rs:]
+          moved_runes += 1
+        }
+
+        if moved_runes > 0 {
+          cursor^ = i
+          for _ in 0 ..< moved_runes {
+            fmt.print("\b", flush = false)
+          }
+          fmt.print("", flush = true)
+        }
+      } else if cursor^ > 0 {
         _, rs := utf8.decode_last_rune(buf[:][:cursor^])
         if rs > 0 {
           cursor^ -= rs
@@ -98,9 +137,43 @@ get_line :: proc(history: ^[dynamic]string, allocator: mem.Allocator, prompt: st
         }
       }
 
-    // Right arrow
+    // (optionally ctrl +) right arrow
     case 'C':
-      if cursor^ < len(buf) {
+      if ctrl_mod {
+        // ctrl + right
+        i := cursor^
+
+        // Skip word characters
+        for i < len(buf) {
+          r, rs := utf8.decode_rune(buf[i:])
+          if rs == 0 { break }
+          if r == ' ' || r == '\t' { break }
+          i += rs
+        }
+
+        // Skip whitespace
+        for i < len(buf) {
+          r, rs := utf8.decode_rune(buf[i:])
+          if rs == 0 { break }
+          if r == ' ' || r == '\t' {
+            i += rs
+          } else {
+            break
+          }
+        }
+
+        if i > cursor^ {
+          moved := buf[cursor^:i]
+          for len(moved) > 0 {
+            r, rs := utf8.decode_rune(moved)
+            if rs == 0 { break }
+            fmt.print(r, flush = false)
+            moved = moved[rs:]
+          }
+          fmt.print("", flush = true)
+          cursor^ = i
+        }
+      } else if cursor^ < len(buf) {
         r, rs := utf8.decode_rune(buf[:][cursor^:])
         if rs > 0 {
           cursor^ += rs
@@ -137,15 +210,45 @@ get_line :: proc(history: ^[dynamic]string, allocator: mem.Allocator, prompt: st
       }
 
       final_ch: rune = 0
+      ctrl_mod := false
 
       if ch2 == '[' {
-        // CSI: skip parameters/intermediates until the final byte
+        // CSI: collect parameter/intermediate bytes until the final byte
+        params: [32]u8
+        param_len := 0
         for {
           c, _, e := io.read_rune(in_stream)
           if e != nil { break }
           if c >= 0x40 && c <= 0x7e {
             final_ch = c
             break
+          }
+          if param_len < len(params) {
+            params[param_len] = u8(c)
+            param_len += 1
+          }
+        }
+
+        // Parse the last numeric parameter to detect the Ctrl modifier
+        // xterm modifier encoding: bit 2 (value 4) means Ctrl is held
+        if param_len > 0 {
+          param_str := string(params[:param_len])
+          start := 0
+          for i := len(param_str) - 1; i >= 0; i -= 1 {
+            if param_str[i] == ';' {
+              start = i + 1
+              break
+            }
+          }
+          mod := 0
+          for i := start; i < len(param_str); i += 1 {
+            c := param_str[i]
+            if c >= '0' && c <= '9' {
+              mod = mod * 10 + int(c - '0')
+            }
+          }
+          if mod & 4 != 0 {
+            ctrl_mod = true
           }
         }
       } else if ch2 == 'O' {
@@ -158,7 +261,7 @@ get_line :: proc(history: ^[dynamic]string, allocator: mem.Allocator, prompt: st
         continue
       }
 
-      handle_csi(history, &buf, &hist_saved, &hist_idx, &cursor, final_ch, prompt)
+      handle_csi(history, &buf, &hist_saved, &hist_idx, &cursor, final_ch, ctrl_mod, prompt)
 
     // newline
     case ch == '\n': // POSIX
