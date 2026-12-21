@@ -45,3 +45,9 @@ disable_raw_mode :: proc "c"()
 }
 
 set_utf8_terminal :: proc() {}
+
+open_uart :: proc(baud_rate: u32, name: string = "") -> bool
+{
+	// TODO
+	return false
+}

@@ -1,6 +1,7 @@
 #+vet style
 #+vet unused
 #+vet unused-variables
+#+vet unused-imports
 #+vet shadowing
 package hyper_command
 
@@ -11,7 +12,6 @@ import "core:strings"
 
 import cmdline "../hyper-cmdline"
 import common "../hyper-common"
-// temporarily removing #+vet unused-imports until we have our own uart handling
 import platform "../hyper-platform"
 
 find_serial_ports :: proc() -> []string
@@ -156,6 +156,8 @@ run_uart :: proc(port: string, baud: int, tool: cmdline.Hyper_UartTool) -> bool
   when ODIN_OS == .Windows {
     platform.open_uart(baud_rate = u32(baud), name = port)
     return true
+  } else {
+    platform.open_uart(baud_rate = u32(baud), name = port)
   }
 
   // TODO: Inspect process info?
