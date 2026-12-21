@@ -478,7 +478,7 @@ prepare_clt_installers :: proc(installer: string) -> (installers: [dynamic]strin
 
     cleanup_dir, _ = os.make_directory_temp(".", "hyper-clt-macos-", context.temp_allocator)
     if ext_lower == ".zip" {
-      if !extract_all_from_zip(installer, cleanup_dir) {
+      if !common.extract_all_from_zip(installer, cleanup_dir) {
         fmt.eprintfln("Could not unzip %s. Terminating program...", installer)
         return
       }
@@ -501,7 +501,7 @@ prepare_clt_installers :: proc(installer: string) -> (installers: [dynamic]strin
         slice.sort_by(nested_archives[:], file_less_than_cubeclt)
 
         for archive in nested_archives {
-          if !extract_all_from_tar(archive, cleanup_dir) {
+          if !common.extract_all_from_tar(archive, cleanup_dir) {
             fmt.eprintfln("Could not extract %s to %s", archive, cleanup_dir)
             return
           }
