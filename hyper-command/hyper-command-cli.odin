@@ -301,7 +301,8 @@ split_words :: proc(line: string, allocator: mem.Allocator) -> (words: []string)
             append(&word, line[i + 1])
             i += 2
           } else {
-            i += 1 // trailing backslash is dropped
+            // trailing backslash is dropped
+            i += 1
           }
         }
 
