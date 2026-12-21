@@ -1,7 +1,6 @@
 #+vet style
 #+vet unused
 #+vet unused-variables
-#+vet unused-imports
 #+vet shadowing
 package hyper_command
 
@@ -12,6 +11,7 @@ import "core:strings"
 
 import cmdline "../hyper-cmdline"
 import common "../hyper-common"
+// temporarily removing #+vet unused-imports until we have our own uart handling
 import platform "../hyper-platform"
 
 find_serial_ports :: proc() -> []string
