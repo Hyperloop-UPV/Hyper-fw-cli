@@ -18,6 +18,9 @@ write_console_unicode :: proc(s: string) -> bool
   return true
 }
 
+@(private="file")
+orig_mode: psx.termios_p
+
 enable_raw_mode :: proc()
 {
 	// Get the original terminal attributes.
