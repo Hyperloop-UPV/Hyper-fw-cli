@@ -11,7 +11,7 @@ Prebuilt binaries for macos arm64 and linux x64 and arm64 can be found [here](ht
 ```
 hyper <command> [options]
 ```
-Commmand can be any of ['init', 'help', 'version', 'cli', 'run', 'build', 'flash', 'clean', 'examples', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']
+Commmand can be any of ['init', 'help', 'version', 'cli', 'run', 'build', 'flash', 'validator', 'clean', 'examples', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']
 
 Use `hyper help <command>` to get usage of a specific command
 

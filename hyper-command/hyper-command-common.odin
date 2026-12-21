@@ -101,29 +101,9 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
   ok := true
 
   switch cmd.command {
-    case .init: {
-      ok = run_init(cmd.init)
-    }
-
-    case .help: {
-      cmdline.handle_help_command(cmd.help, is_cli)
-    }
-
-    case .version: {
-      fmt.printfln("%s v%s", os.args[0], common.HYPER_VERSION)
-    }
-
-    case .examples: {
-      ok = run_examples(&cmd.examples)
-    }
-
     case .build: {
       inject_at(&cmd.build.overflow, 0, cmd.build.extra_cxx_flags)
       ok = run_build(cmd.build)
-    }
-
-    case .flash: {
-      ok = run_flash(cmd.flash.elf, cmd.flash.method, !cmd.flash.no_verify, cmd.flash.skip_preflight)
     }
 
     case .clean: {
@@ -134,20 +114,32 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
       ok = run_cli()
     }
 
-    case .run: {
-      ok = run_run(cmd.run)
-    }
-
-    case .uart: {
-      ok = run_uart(cmd.uart.port, cmd.uart.baud, cmd.uart.uart_tool)
-    }
-
     case .doctor: {
       ok = run_doctor()
     }
 
+    case .examples: {
+      ok = run_examples(&cmd.examples)
+    }
+
+    case .flash: {
+      ok = run_flash(cmd.flash.elf, cmd.flash.method, !cmd.flash.no_verify, cmd.flash.skip_preflight)
+    }
+
     case .hardfault_analysis: {
       ok = run_hardfault_analysis()
+    }
+
+    case .help: {
+      cmdline.handle_help_command(cmd.help, is_cli)
+    }
+
+    case .init: {
+      ok = run_init(cmd.init)
+    }
+
+    case .run: {
+      ok = run_run(cmd.run)
     }
 
     case .stlib_build: {
@@ -156,6 +148,18 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
 
     case .stlib_sim_tests: {
       ok = run_stlib_sim_tests()
+    }
+
+    case .uart: {
+      ok = run_uart(cmd.uart.port, cmd.uart.baud, cmd.uart.uart_tool)
+    }
+
+    case .validor: {
+      ok = run_validator()
+    }
+
+    case .version: {
+      fmt.printfln("%s v%s", os.args[0], common.HYPER_VERSION)
     }
   }
 

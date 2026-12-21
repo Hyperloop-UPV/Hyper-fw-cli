@@ -22,6 +22,7 @@ Hyper_Command :: enum {
   stlib_sim_tests,
   clean,
   cli,
+  validor,
 }
 
 Hyper_FlashMethod :: enum {
@@ -45,7 +46,7 @@ Hyper_StlibPreset :: enum {
 Hyper_FlagStyle :: flags.Parsing_Style.Unix
 
 Hyper_HelpCommand :: struct {
-  command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'cli', 'run', 'build', 'flash', 'clean', 'examples', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
+  command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'cli', 'run', 'build', 'flash', 'validor', 'clean', 'examples', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
 }
 
 Hyper_InitCommand :: struct {
@@ -151,6 +152,7 @@ Hyper_Options :: struct {
     stlib_build: Hyper_StlibBuildCommand,
     // Hyper_StlibSimTests (has no fields)
     // Hyper_CliCommand (has no fields)
+    // Hyper_ValidatorCommand (has no fields)
   },
 }
 
@@ -170,6 +172,7 @@ get_command :: proc(cmd: string, command: ^Hyper_Command) -> bool
     case "stlib-build":        command^ = .stlib_build
     case "stlib-sim-tests":    command^ = .stlib_sim_tests
     case "uart":               command^ = .uart
+    case "validator":          command^ = .validor
     case "version":            command^ = .version
     case: {
       if(cmd == "-v" || cmd == "--version") {
@@ -189,7 +192,7 @@ print_usage :: proc(in_cli: bool)
   } else {
     fmt.printfln("Usage: %s <command> [options]", os.args[0])
   }
-  fmt.println(`Commands can be any of ["init", "help", "version", "examples", "run", "build", "flash", "clean", "uart", "doctor", "hardfault-analysis", "stlib-build", "stlib-sim-tests"]`)
+  fmt.println(`Commands can be any of ["init", "help", "version", "cli", "run", "build", "flash", "validator", "clean", "uart", "examples", "doctor", "hardfault-analysis", "stlib-build", "stlib-sim-tests"]`)
   if in_cli {
     fmt.println("Use 'help <command>' to get usage of a specific command")
   } else {
@@ -218,6 +221,11 @@ handle_help_command :: proc(help: Hyper_HelpCommand, in_cli: bool)
     case "version": {
       fmt.println("Get Hyper-fw-cli version")
       flags.print_errors(Hyper_VersionCommand, req, usage, Hyper_FlagStyle)
+    }
+
+    case "validator": {
+      fmt.println("Run ADJ validator (Marivel)")
+      fmt.printfln("Usage:\n\t%s", usage)
     }
 
     case "examples": {
@@ -324,6 +332,7 @@ parse :: proc(opt: ^Hyper_Options, cmd: []string, in_cli: bool) -> bool
     case .stlib_sim_tests: {}
     case .doctor: {}
     case .cli: {}
+    case .validor: {}
     
     case .init: ok = parse_single_command(args, Hyper_InitCommand, &opt.info.init, pgm)
     case .help: ok = parse_single_command(args, Hyper_HelpCommand, &opt.info.help, pgm)
