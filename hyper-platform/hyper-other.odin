@@ -19,7 +19,7 @@ write_console_unicode :: proc(s: string) -> bool
 }
 
 @(private="file")
-orig_mode: psx.termios_p
+orig_mode: psx.termios
 
 enable_raw_mode :: proc()
 {
