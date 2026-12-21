@@ -1,78 +1,115 @@
 #+build windows
 package hyper_platform
 
-import "core:sys/windows"
 import "core:fmt"
-import "core:strings"
+import "core:c/libc"
+import win32 "core:sys/windows"
 
 EXECUTABLE_EXTENSION :: ".exe"
 
-stdout_handle: windows.HANDLE
-stderr_handle: windows.HANDLE
+stdout_handle: win32.HANDLE
+stderr_handle: win32.HANDLE
 
 // https://stackoverflow.com/questions/1388871/how-do-i-get-a-list-of-available-serial-ports-in-win32
 init :: proc() -> bool
 {
-  stdout_handle = windows.GetStdHandle(windows.STD_OUTPUT_HANDLE)
-  stderr_handle = windows.GetStdHandle(windows.STD_ERROR_HANDLE)
+  stdout_handle = win32.GetStdHandle(win32.STD_OUTPUT_HANDLE)
+  stderr_handle = win32.GetStdHandle(win32.STD_ERROR_HANDLE)
 
   return stdout_handle != nil && stderr_handle != nil
 }
 
 write_console_unicode :: proc(s: string) -> bool
 {
-  buf := windows.utf8_to_utf16_alloc(s, context.temp_allocator)
-  ok := windows.WriteConsoleW(stdout_handle, &buf[0], u32(len(buf)), nil, nil)
+  buf := win32.utf8_to_utf16_alloc(s, context.temp_allocator)
+  ok := win32.WriteConsoleW(stdout_handle, &buf[0], u32(len(buf)), nil, nil)
   return bool(ok)
+}
+
+@(private="file")
+orig_mode: win32.DWORD
+
+enable_raw_mode :: proc() {
+	// Get a handle to the standard input.
+	stdin := win32.GetStdHandle(win32.STD_INPUT_HANDLE)
+	assert(stdin != win32.INVALID_HANDLE_VALUE)
+
+	// Get the original terminal mode.
+	ok := win32.GetConsoleMode(stdin, &orig_mode)
+	assert(ok == true)
+
+	// Reset to the original attributes at the end of the program.
+	libc.atexit(disable_raw_mode)
+
+	// Copy, and remove the
+	// ENABLE_ECHO_INPUT (so what is typed is not shown) and
+	// ENABLE_LINE_INPUT (so we get each input instead of an entire line at once) flags.
+	raw := orig_mode
+	raw &= ~win32.ENABLE_ECHO_INPUT
+	raw &= ~win32.ENABLE_LINE_INPUT
+	ok = win32.SetConsoleMode(stdin, raw)
+	assert(ok == true)
+}
+
+disable_raw_mode :: proc "c" () {
+	stdin := win32.GetStdHandle(win32.STD_INPUT_HANDLE)
+	assert_contextless(stdin != win32.INVALID_HANDLE_VALUE)
+
+	win32.SetConsoleMode(stdin, orig_mode)
+}
+
+set_utf8_terminal :: proc() {
+	win32.SetConsoleOutputCP(.UTF8)
+	win32.SetConsoleCP(.UTF8)
 }
 
 open_uart :: proc(baud_rate: u32, name: string = "") -> bool
 {
   name := name
-  handle: windows.HANDLE = windows.INVALID_HANDLE_VALUE
+  handle: win32.HANDLE = win32.INVALID_HANDLE_VALUE
   if name == "" || name == "auto" {
     for i in 0..<256 {
       name = fmt.tprintf(`\\.\COM%d`, i)
-      buf := windows.utf8_to_wstring_alloc(name, context.temp_allocator)
-      handle = windows.CreateFileW(buf, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_READONLY, nil)
+      buf := win32.utf8_to_wstring_alloc(name, context.temp_allocator)
+      handle = win32.CreateFileW(buf, win32.GENERIC_READ, win32.FILE_SHARE_READ, nil, win32.OPEN_EXISTING, win32.FILE_ATTRIBUTE_READONLY, nil)
   
-      if handle != windows.INVALID_HANDLE_VALUE {
+      if handle != win32.INVALID_HANDLE_VALUE {
         break
       }
     }
 
-    if handle == windows.INVALID_HANDLE_VALUE {
+    if handle == win32.INVALID_HANDLE_VALUE {
       fmt.eprintfln("[windows] Could not find any open uart ports to choose automatically from")
       return false
     } else {
       fmt.printfln("[info] Port chosen: %s", name)
     }
   } else {
-    buf := windows.utf8_to_wstring_alloc(name, context.temp_allocator)
-    handle := windows.CreateFileW(buf, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_READONLY, nil)
-    if handle == windows.INVALID_HANDLE_VALUE {
-      fmt.eprintfln("[windows] Could not open uart comm handle: %d", windows.GetLastError())
+    buf := win32.utf8_to_wstring_alloc(name, context.temp_allocator)
+    handle := win32.CreateFileW(buf, win32.GENERIC_READ, win32.FILE_SHARE_READ, nil, win32.OPEN_EXISTING, win32.FILE_ATTRIBUTE_READONLY, nil)
+    if handle == win32.INVALID_HANDLE_VALUE {
+      fmt.eprintfln("[windows] Could not open uart comm handle: %d", win32.GetLastError())
       return false
     }
   }
-  defer windows.CloseHandle(handle)
+  defer win32.CloseHandle(handle)
 
-  dcb: windows.DCB
-  if !windows.GetCommState(handle, &dcb) {
-    fmt.eprintfln("[windows] Could not get DCB info for uart: %d", windows.GetLastError())
+  dcb: win32.DCB
+  if !win32.GetCommState(handle, &dcb) {
+    fmt.eprintfln("[windows] Could not get DCB info for uart: %d", win32.GetLastError())
     return false
   }
 
   dcb.BaudRate = baud_rate;
   dcb.ByteSize = 8;
-  if !windows.SetCommState(handle, &dcb) {
-    fmt.eprintfln("[windows] Could not set DCB info for uart: %d", windows.GetLastError())
+  if !win32.SetCommState(handle, &dcb) {
+    fmt.eprintfln("[windows] Could not set DCB info for uart: %d", win32.GetLastError())
     return false
   }
 
-  timeouts: windows.COMMTIMEOUTS
-  if !windows.GetCommTimeouts(handle, &timeouts) {
-    fmt.eprintfln("[windows] Could not get uart comm timeouts: %d", windows.GetLastError())
+  timeouts: win32.COMMTIMEOUTS
+  if !win32.GetCommTimeouts(handle, &timeouts) {
+    fmt.eprintfln("[windows] Could not get uart comm timeouts: %d", win32.GetLastError())
     return false
   }
 
@@ -84,17 +121,17 @@ open_uart :: proc(baud_rate: u32, name: string = "") -> bool
   timeouts.WriteTotalTimeoutMultiplier = 0;
   timeouts.WriteTotalTimeoutConstant = 0;
 
-  if !windows.SetCommTimeouts(handle, &timeouts) {
-    fmt.eprintfln("[windows] Could not set uart comm timeouts: %d", windows.GetLastError())
+  if !win32.SetCommTimeouts(handle, &timeouts) {
+    fmt.eprintfln("[windows] Could not set uart comm timeouts: %d", win32.GetLastError())
     return false
   }
 
   // Enable all events (temporary ?)
-  event_mask: u32 = windows.EV_BREAK | windows.EV_CTS | windows.EV_DSR | windows.EV_ERR |
-                    windows.EV_RING | windows.EV_RING | windows.EV_RLSD |
-                    windows.EV_RXCHAR | windows.EV_RXFLAG | windows.EV_TXEMPTY
-  if !windows.SetCommMask(handle, windows.EV_RXCHAR) {
-    fmt.eprintfln("[windows] Could not set uart comm mask: %d", windows.GetLastError())
+  event_mask: u32 = win32.EV_BREAK | win32.EV_CTS | win32.EV_DSR | win32.EV_ERR |
+                    win32.EV_RING | win32.EV_RING | win32.EV_RLSD |
+                    win32.EV_RXCHAR | win32.EV_RXFLAG | win32.EV_TXEMPTY
+  if !win32.SetCommMask(handle, win32.EV_RXCHAR) {
+    fmt.eprintfln("[windows] Could not set uart comm mask: %d", win32.GetLastError())
     return false
   }
 
@@ -104,19 +141,19 @@ open_uart :: proc(baud_rate: u32, name: string = "") -> bool
   // NOTE: win32 readfile takes a 32 bit nº
   #assert(size_of(readbuf) < 0xFFFFFFFF)
   for {
-    if !windows.WaitCommEvent(handle, &event_mask, nil) {
-      fmt.printfln("[warn] WaitCommEvent failed: %d", windows.GetLastError())
+    if !win32.WaitCommEvent(handle, &event_mask, nil) {
+      fmt.printfln("[warn] WaitCommEvent failed: %d", win32.GetLastError())
       continue
     }
     if event_mask == 0 {
-      fmt.printfln("[warn] WaitCommEvent error: %d", windows.GetLastError())
+      fmt.printfln("[warn] WaitCommEvent error: %d", win32.GetLastError())
     }
 
     fmt.printfln("[info] Comm event: %x", event_mask)
-    if event_mask & windows.EV_RXCHAR != 0 {
+    if event_mask & win32.EV_RXCHAR != 0 {
       bytes_read: u32 = size_of(readbuf)
       for bytes_read == size_of(readbuf) {
-        ok := bool(windows.ReadFile(handle, &readbuf[0], size_of(readbuf), &bytes_read, nil))
+        ok := bool(win32.ReadFile(handle, &readbuf[0], size_of(readbuf), &bytes_read, nil))
         fmt.printfln("%s", string(readbuf[:bytes_read]))
       }
     }

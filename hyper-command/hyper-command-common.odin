@@ -96,7 +96,7 @@ uv_executable_path :: proc() -> string
 //////////////////////////////////
 
 // run any command from hyper-fw-cli
-run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options) -> bool
+run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
 {
   ok := true
 
@@ -106,7 +106,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options) -> bool
     }
 
     case .help: {
-      cmdline.handle_help_command(cmd.help)
+      cmdline.handle_help_command(cmd.help, is_cli)
     }
 
     case .version: {
@@ -128,6 +128,10 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options) -> bool
 
     case .clean: {
       ok = run_clean(&cmd.clean)
+    }
+
+    case .cli: {
+      ok = run_cli()
     }
 
     case .run: {

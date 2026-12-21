@@ -21,6 +21,7 @@ Hyper_Command :: enum {
   stlib_build,
   stlib_sim_tests,
   clean,
+  cli,
 }
 
 Hyper_FlashMethod :: enum {
@@ -44,7 +45,7 @@ Hyper_StlibPreset :: enum {
 Hyper_FlagStyle :: flags.Parsing_Style.Unix
 
 Hyper_HelpCommand :: struct {
-  command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'examples', 'run', 'build', 'flash', 'clean', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
+  command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'cli', 'run', 'build', 'flash', 'clean', 'examples', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
 }
 
 Hyper_VersionCommand :: struct {
@@ -132,7 +133,7 @@ Hyper_StlibBuildCommand :: struct {
 Hyper_Options :: struct {
   command: Hyper_Command,
   using info: struct #raw_union {
-    // Hyper_CommandInfoInit (has no fields)
+    // Hyper_InitCommand (has no fields)
     help: Hyper_HelpCommand,
     version: Hyper_VersionCommand,
     examples: Hyper_ExamplesCommand,
@@ -145,25 +146,27 @@ Hyper_Options :: struct {
     // Hyper_HardfaultAnalysisCommand (has no fields)
     stlib_build: Hyper_StlibBuildCommand,
     // Hyper_StlibSimTests (has no fields)
+    // Hyper_CliCommand (has no fields)
   },
 }
 
 get_command :: proc(cmd: string, command: ^Hyper_Command) -> bool
 {
   switch cmd {
-    case "init":               command^ = .init
-    case "help":               command^ = .help
-    case "version":            command^ = .version
-    case "clean":              command^ = .clean
-    case "examples":           command^ = .examples
-    case "run":                command^ = .run
     case "build":              command^ = .build
-    case "flash":              command^ = .flash
-    case "uart":               command^ = .uart
+    case "clean":              command^ = .clean
+    case "cli":                command^ = .cli
     case "doctor":             command^ = .doctor
+    case "examples":           command^ = .examples
+    case "flash":              command^ = .flash
     case "hardfault-analysis": command^ = .hardfault_analysis
+    case "help":               command^ = .help
+    case "init":               command^ = .init
+    case "run":                command^ = .run
     case "stlib-build":        command^ = .stlib_build
     case "stlib-sim-tests":    command^ = .stlib_sim_tests
+    case "uart":               command^ = .uart
+    case "version":            command^ = .version
     case: {
       if(cmd == "-v" || cmd == "--version") {
         command^ = .version
@@ -182,10 +185,13 @@ print_usage :: proc()
   fmt.printfln("Use '%s help <command>' to get usage of a specific command", os.args[0])
 }
 
-handle_help_command :: proc(help: Hyper_HelpCommand)
+handle_help_command :: proc(help: Hyper_HelpCommand, is_cli: bool)
 {
   req := flags.Help_Request(true)
-  usage := fmt.tprintf("%s %s", os.args[0], help.command)
+  usage := help.command
+  if !is_cli {
+    usage = fmt.tprintf("%s %s", os.args[0], help.command)
+  }
   switch help.command {
     case "init": {
       fmt.println("Setup the repository")
@@ -222,6 +228,12 @@ handle_help_command :: proc(help: Hyper_HelpCommand)
       flags.print_errors(Hyper_CleanCommand, req, usage, Hyper_FlagStyle)
     }
 
+    case "cli": {
+      fmt.println("Open hyper command line")
+      fmt.printfln("Usage:\n\t%s", usage)
+      fmt.println("use 'exit' to exit the command line")
+    }
+
     case "uart": {
       fmt.println("Open the board UART")
       flags.print_errors(Hyper_UartCommand, req, usage, Hyper_FlagStyle)
@@ -253,7 +265,7 @@ handle_help_command :: proc(help: Hyper_HelpCommand)
     case: {
       if help.command != "" {
         fmt.printfln("Unknown help command %s", help.command)
-        handle_help_command({command = "help"})
+        handle_help_command({command = "help"}, is_cli)
       } else {
         print_usage()
       }
@@ -271,22 +283,28 @@ parse_single_command :: proc(args: []string, $T: typeid, data: ^T, pgm: string) 
   return true
 }
 
-parse :: proc(opt: ^Hyper_Options) -> bool
+parse :: proc(opt: ^Hyper_Options, cmd: []string, in_cli: bool) -> bool
 {
-  args := os.args
-  if len(args) < 2 {
+  minimum_len := 1 if in_cli else 2
+  if len(cmd) < minimum_len {
     fmt.eprintfln("Missing a command")
     print_usage()
     return false
   }
 
-  if !get_command(args[1], &opt.command) {
+  if !get_command(cmd[0 if in_cli else 1], &opt.command) {
     print_usage()
     return false
   }
 
-  args = args[2:]
-  pgm := fmt.tprintf("%s %s", os.args[0], opt.command)
+  args := cmd[1 if in_cli else 2:]
+  pgm: string
+  if in_cli {
+    pgm = fmt.tprintf("%v", opt.command)
+  } else {
+    pgm = fmt.tprintf("%s %v", os.args[0], opt.command)
+  }
+
   ok: bool = true
   switch opt.command {
     // NOTE: nothing to parse on these
@@ -294,6 +312,7 @@ parse :: proc(opt: ^Hyper_Options) -> bool
     case .hardfault_analysis: {}
     case .stlib_sim_tests: {}
     case .doctor: {}
+    case .cli: {}
 
     case .help: ok = parse_single_command(args, Hyper_HelpCommand, &opt.info.help, pgm)
     case .version: ok = parse_single_command(args, Hyper_VersionCommand, &opt.info.version, pgm)

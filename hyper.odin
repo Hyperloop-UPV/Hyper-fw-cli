@@ -37,7 +37,7 @@ main :: proc()
   defer common.free_all_globals()
 
   opts: cmdline.Hyper_Options
-  if !cmdline.parse(&opts) {
+  if !cmdline.parse(&opts, os.args, in_cli = false) {
     os.exit(1)
   }
 
@@ -46,7 +46,7 @@ main :: proc()
     fmt.println()
   }
 
-  ok := command.run_hyper_command(&opts)
+  ok := command.run_hyper_command(&opts, is_cli = false)
   if !ok {
     os.exit(1)
   }
