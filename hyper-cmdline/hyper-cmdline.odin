@@ -178,18 +178,26 @@ get_command :: proc(cmd: string, command: ^Hyper_Command) -> bool
   return true
 }
 
-print_usage :: proc()
+print_usage :: proc(in_cli: bool)
 {
-  fmt.printfln("Usage: %s <command> [options]", os.args[0])
+  if in_cli {
+    fmt.println("Usage: <command> [options]")
+  } else {
+    fmt.printfln("Usage: %s <command> [options]", os.args[0])
+  }
   fmt.println(`Commands can be any of ["init", "help", "version", "examples", "run", "build", "flash", "clean", "uart", "doctor", "hardfault-analysis", "stlib-build", "stlib-sim-tests"]`)
-  fmt.printfln("Use '%s help <command>' to get usage of a specific command", os.args[0])
+  if in_cli {
+    fmt.println("Use 'help <command>' to get usage of a specific command")
+  } else {
+    fmt.printfln("Use '%s help <command>' to get usage of a specific command", os.args[0])
+  }
 }
 
-handle_help_command :: proc(help: Hyper_HelpCommand, is_cli: bool)
+handle_help_command :: proc(help: Hyper_HelpCommand, in_cli: bool)
 {
   req := flags.Help_Request(true)
   usage := help.command
-  if !is_cli {
+  if !in_cli {
     usage = fmt.tprintf("%s %s", os.args[0], help.command)
   }
   switch help.command {
@@ -265,9 +273,9 @@ handle_help_command :: proc(help: Hyper_HelpCommand, is_cli: bool)
     case: {
       if help.command != "" {
         fmt.printfln("Unknown help command %s", help.command)
-        handle_help_command({command = "help"}, is_cli)
+        handle_help_command({command = "help"}, in_cli)
       } else {
-        print_usage()
+        print_usage(in_cli)
       }
     }
   }
@@ -288,12 +296,12 @@ parse :: proc(opt: ^Hyper_Options, cmd: []string, in_cli: bool) -> bool
   minimum_len := 1 if in_cli else 2
   if len(cmd) < minimum_len {
     fmt.eprintfln("Missing a command")
-    print_usage()
+    print_usage(in_cli)
     return false
   }
 
   if !get_command(cmd[0 if in_cli else 1], &opt.command) {
-    print_usage()
+    print_usage(in_cli)
     return false
   }
 

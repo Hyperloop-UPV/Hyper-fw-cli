@@ -29,6 +29,12 @@ write_console_unicode :: proc(s: string) -> bool
 @(private="file")
 orig_mode: win32.DWORD
 
+@(private="file")
+orig_out_mode: win32.DWORD
+
+@(private="file")
+in_changed, out_changed: bool
+
 enable_raw_mode :: proc() {
 	// Get a handle to the standard input.
 	stdin := win32.GetStdHandle(win32.STD_INPUT_HANDLE)
@@ -47,15 +53,35 @@ enable_raw_mode :: proc() {
 	raw := orig_mode
 	raw &= ~win32.ENABLE_ECHO_INPUT
 	raw &= ~win32.ENABLE_LINE_INPUT
+  raw |= win32.ENABLE_VIRTUAL_TERMINAL_INPUT
 	ok = win32.SetConsoleMode(stdin, raw)
 	assert(ok == true)
+
+  in_changed = true
+  stdout := win32.GetStdHandle(win32.STD_OUTPUT_HANDLE)
+  if stdout != win32.INVALID_HANDLE_VALUE && stdout != nil {
+    if win32.GetConsoleMode(stdout, &orig_out_mode) {
+      om := orig_out_mode
+      om |= win32.ENABLE_PROCESSED_OUTPUT
+      om |= win32.ENABLE_VIRTUAL_TERMINAL_PROCESSING
+      if win32.SetConsoleMode(stdout, om) {
+        out_changed = true
+      }
+    }
+  }
 }
 
 disable_raw_mode :: proc "c" () {
 	stdin := win32.GetStdHandle(win32.STD_INPUT_HANDLE)
-	assert_contextless(stdin != win32.INVALID_HANDLE_VALUE)
-
-	win32.SetConsoleMode(stdin, orig_mode)
+  if in_changed {
+    win32.SetConsoleMode(stdin, orig_mode)
+    in_changed = false
+  }
+  if out_changed {
+    stdout := win32.GetStdHandle(win32.STD_OUTPUT_HANDLE)
+    win32.SetConsoleMode(stdout, orig_out_mode)
+    out_changed = false
+  }
 }
 
 set_utf8_terminal :: proc() {

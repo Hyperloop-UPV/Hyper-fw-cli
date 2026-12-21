@@ -15,43 +15,234 @@ import "core:unicode/utf8"
 import cmdline "../hyper-cmdline"
 import platform "../hyper-platform"
 
-// TODO: Do arrow up, arrow down
-get_line :: proc(allocator: mem.Allocator) -> string {
-	buf := make([dynamic]byte, allocator)
-	in_stream := os.to_stream(os.stdin)
+get_line :: proc(history: ^[dynamic]string, allocator: mem.Allocator, prompt: string = "") -> string {
+  clear_line :: #force_inline proc() {
+    fmt.print("\r\x1b[K", flush = false)
+  }
 
-	for {
-		// Read a single character at a time.
-		ch, sz, err := io.read_rune(in_stream)
-		switch {
-		case err != nil:
-			fmt.eprintfln("\nError: %v", err)
-			os.exit(1)
+  // Redraw the line from byte index `from` to end of buffer, then move the
+  // terminal cursor back to byte position `cursor`
+  redraw_from :: proc(buf: ^[dynamic]byte, from: int, cursor: int) {
+    tail := string(buf[:][from:])
+    fmt.print("\x1b[K", flush = false)
+    fmt.print(tail, flush = false)
+    // Move cursor back to `cursor` by counting runes after it.
+    after := buf[:][cursor:]
+    back := 0
+    for len(after) > 0 {
+      _, rs := utf8.decode_rune(after)
+      if rs == 0 { break }
+      after = after[rs:]
+      back += 1
+    }
+    for _ in 0 ..< back {
+      fmt.print("\b", flush = false)
+    }
+    fmt.print("", flush = true)
+  }
 
-		// End line
-		case ch == '\n': // Posix
-			fallthrough
-		case ch == '\r': // Windows
-			fmt.println()
-			return string(buf[:])
+  // Insert `data` at byte index `idx` in buf
+  insert_at :: proc(buf: ^[dynamic]byte, idx: int, data: []byte) {
+    old_len := len(buf)
+    resize(buf, old_len + len(data))
+    b := buf[:]
+    copy(b[idx + len(data):], b[idx:old_len])
+    copy(b[idx:], data)
+  }
 
-		// Backspace
-		case ch == '\u007f': // Posix
-			fallthrough
-		case ch == '\b':     // Windows
-			_, bs_sz := utf8.decode_last_rune(buf[:])	
-			if bs_sz > 0 {
-				resize(&buf, len(buf)-bs_sz)
-				// Replace last character with a space.
-				fmt.print("\b \b")
-			}
-		case:
-			bytes, _ := utf8.encode_rune(ch)
-			append(&buf, ..bytes[:sz])
+  handle_csi :: proc(history: ^[dynamic]string, buf: ^[dynamic]byte,
+    hist_saved: ^string, hist_idx: ^int,
+    cursor: ^int, final_ch: rune, prompt: string)
+  {
+    switch final_ch {
+    // Up arrow
+    case 'A':
+      if hist_idx^ > 0 {
+        if hist_idx^ == len(history) {
+          // save what was typed
+          delete(hist_saved^)
+          hist_saved^ = strings.clone_from(buf[:], context.allocator)
+        }
+        hist_idx^ -= 1
+        clear(buf)
+        append(buf, ..transmute([]u8)history^[hist_idx^])
+        cursor^ = len(buf)
+        clear_line()
+        fmt.print(prompt, flush = false)
+        fmt.print(string(buf[:]))
+      }
 
-      fmt.print(ch)
-		}
-	}
+    // Down arrow
+    case 'B':
+      if hist_idx^ < len(history) {
+        hist_idx^ += 1
+        clear(buf)
+        if hist_idx^ == len(history) {
+          append(buf, ..transmute([]u8)hist_saved^)
+        } else {
+          append(buf, ..transmute([]u8)history^[hist_idx^])
+        }
+        cursor^ = len(buf)
+        clear_line()
+        fmt.print(prompt, flush = false)
+        fmt.print(string(buf[:]))
+      }
+
+    // Left arrow
+    case 'D':
+      if cursor^ > 0 {
+        _, rs := utf8.decode_last_rune(buf[:][:cursor^])
+        if rs > 0 {
+          cursor^ -= rs
+          fmt.print("\b")
+        }
+      }
+
+    // Right arrow
+    case 'C':
+      if cursor^ < len(buf) {
+        r, rs := utf8.decode_rune(buf[:][cursor^:])
+        if rs > 0 {
+          cursor^ += rs
+          fmt.print(r)
+        }
+      }
+    }
+  }
+
+  buf := make([dynamic]byte, allocator)
+  defer delete(buf)
+
+  in_stream := os.to_stream(os.stdin)
+
+  // not browsing history at the start
+  hist_idx := len(history)
+  hist_saved := ""
+  defer delete(hist_saved)
+  cursor := 0
+
+  for {
+    ch, _, err := io.read_rune(in_stream)
+    switch {
+    case err != nil: {
+      fmt.eprintfln("\nError: %v", err)
+      os.exit(1)
+    }
+
+    // ESC
+    case ch == 0x1b:
+      ch2, _, err2 := io.read_rune(in_stream)
+      if err2 != nil {
+        continue
+      }
+
+      final_ch: rune = 0
+
+      if ch2 == '[' {
+        // CSI: skip parameters/intermediates until the final byte
+        for {
+          c, _, e := io.read_rune(in_stream)
+          if e != nil { break }
+          if c >= 0x40 && c <= 0x7e {
+            final_ch = c
+            break
+          }
+        }
+      } else if ch2 == 'O' {
+        // SS3: the next rune is the final byte, e.g. ESC O A
+        c, _, e := io.read_rune(in_stream)
+        if e == nil {
+          final_ch = c
+        }
+      } else {
+        continue
+      }
+
+      handle_csi(history, &buf, &hist_saved, &hist_idx, &cursor, final_ch, prompt)
+
+    // newline
+    case ch == '\n': // POSIX
+      fallthrough
+    case ch == '\r': // Windows
+      fmt.println()
+      result := strings.clone_from(buf[:], allocator)
+      if len(result) > 0 {
+        hist_copy := strings.clone_from(result, context.allocator)
+        append(history, hist_copy)
+      }
+      return result
+
+    // Ctrl + backspace:
+    case ch == 0x17:
+      i := cursor
+      // Skip trailing whitespace
+      for i > 0 {
+        r, rs := utf8.decode_last_rune(buf[:i])
+        if rs == 0 { break }
+        if r == ' ' || r == '\t' {
+          i -= rs
+        } else {
+          break
+        }
+      }
+      // Skip the word itself
+      for i > 0 {
+        r, rs := utf8.decode_last_rune(buf[:i])
+        if rs == 0 { break }
+        if r == ' ' || r == '\t' { break }
+        i -= rs
+      }
+      deleted_bytes := cursor - i
+      if deleted_bytes > 0 {
+        // Count runes deleted (for column movement)
+        deleted_runes := 0
+        tmp := buf[i:cursor]
+        for len(tmp) > 0 {
+          _, rs := utf8.decode_rune(tmp)
+          if rs == 0 { break }
+          tmp = tmp[rs:]
+          deleted_runes += 1
+        }
+        // Remove bytes [i:cursor]
+        copy(buf[i:], buf[cursor:])
+        resize(&buf, len(buf) - deleted_bytes)
+        cursor = i
+        for _ in 0 ..< deleted_runes {
+          fmt.print("\b", flush = false)
+        }
+        redraw_from(&buf, cursor, cursor)
+      }
+
+    // backspace
+    case ch == '\u007f': // POSIX
+      fallthrough
+    case ch == '\b':     // Windows
+      if cursor > 0 {
+        _, bs_sz := utf8.decode_last_rune(buf[:][:cursor])
+        if bs_sz > 0 {
+          new_cursor := cursor - bs_sz
+          copy(buf[new_cursor:], buf[cursor:])
+          resize(&buf, len(buf) - bs_sz)
+          cursor = new_cursor
+          fmt.print("\b", flush = false)
+          redraw_from(&buf, cursor, cursor)
+        }
+      }
+
+    case:
+      encoded, n := utf8.encode_rune(ch)
+      if cursor == len(buf) {
+        // Fast path: append at end
+        append(&buf, ..encoded[:n])
+        cursor += n
+        fmt.print(ch, flush = false)
+      } else {
+        insert_at(&buf, cursor, encoded[:n])
+        cursor += n
+        redraw_from(&buf, cursor - n, cursor)
+      }
+    }
+  }
 }
 
 split_words :: proc(line: string, allocator: mem.Allocator) -> (words: []string) {
@@ -148,11 +339,17 @@ run_cli :: proc(depth: int = 1) -> bool
     cli_message = "(hyper) "
   }
 
+  history := make([dynamic]string, context.allocator)
+  defer {
+    for s in history { delete(s) }
+    delete(history)
+  }
+
   for {
     free_all(context.temp_allocator)
 
     fmt.print(cli_message)
-    line := get_line(context.temp_allocator)
+    line := get_line(&history, context.temp_allocator, cli_message)
     cmd := split_words(line, context.temp_allocator)
 
     if len(cmd) == 0 {
@@ -170,6 +367,8 @@ run_cli :: proc(depth: int = 1) -> bool
 
     if cmd[0] == "cli" {
       run_cli(depth + 1)
+      // gets disabled on each return from run_cli
+      platform.enable_raw_mode()
     } else {
       run_hyper_command(&opts, is_cli = true)
     }
