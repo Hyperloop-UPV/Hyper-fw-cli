@@ -13,7 +13,7 @@ import "core:mem"
 import cmdline "../hyper-cmdline"
 import common "../hyper-common"
 
-run_clean :: proc(clean: ^cmdline.Hyper_CleanCommand) -> bool
+run_clean :: proc(clean: cmdline.Hyper_CleanCommand) -> bool
 {
   defer free_all(context.temp_allocator)
 

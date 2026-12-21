@@ -13,8 +13,9 @@ import cmdline "../hyper-cmdline"
 import common "../hyper-common"
 
 // run command 'run'
-run_run :: proc(run: ^cmdline.Hyper_RunCommand) -> bool
+run_run :: proc(run: cmdline.Hyper_RunCommand) -> bool
 {
+  run := run
   buf: [16]u8
   mem.set(&buf[0], '=', 16)
   fmt.println(ansi.CSI + ansi.BOLD + ansi.SGR + "Hyper Run" + ansi.CSI + ansi.RESET + ansi.SGR)

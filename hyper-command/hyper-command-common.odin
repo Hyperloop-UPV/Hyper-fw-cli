@@ -102,7 +102,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
 
   switch cmd.command {
     case .init: {
-      ok = run_init()
+      ok = run_init(cmd.init)
     }
 
     case .help: {
@@ -119,7 +119,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
 
     case .build: {
       inject_at(&cmd.build.overflow, 0, cmd.build.extra_cxx_flags)
-      ok = run_build(&cmd.build)
+      ok = run_build(cmd.build)
     }
 
     case .flash: {
@@ -127,7 +127,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
     }
 
     case .clean: {
-      ok = run_clean(&cmd.clean)
+      ok = run_clean(cmd.clean)
     }
 
     case .cli: {
@@ -135,7 +135,7 @@ run_hyper_command :: proc(cmd: ^cmdline.Hyper_Options, is_cli: bool) -> bool
     }
 
     case .run: {
-      ok = run_run(&cmd.run)
+      ok = run_run(cmd.run)
     }
 
     case .uart: {

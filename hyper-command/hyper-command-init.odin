@@ -13,6 +13,7 @@ import "core:strconv"
 import "core:strings"
 import "core:text/regex"
 
+import cmdline "../hyper-cmdline"
 import common "../hyper-common"
 
 ToolStatus :: struct {
@@ -855,7 +856,7 @@ init_repo :: proc() -> bool
   return true
 }
 
-run_init :: proc() -> bool
+run_init :: proc(init: cmdline.Hyper_InitCommand) -> bool
 {
   if !ensure_required_clt() {
     return false
@@ -871,5 +872,16 @@ run_init :: proc() -> bool
 
   setup_python_env_with_uv(uv_path)
 
-  return init_repo()
+  if !init_repo() {
+    return false
+  }
+
+  if init.dont_clean {
+    return true
+  }
+
+  clean := cmdline.Hyper_CleanCommand {
+    all = true,
+  }
+  return run_clean(clean)
 }

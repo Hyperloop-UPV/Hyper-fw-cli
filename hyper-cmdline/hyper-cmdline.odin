@@ -48,6 +48,10 @@ Hyper_HelpCommand :: struct {
   command: string `args:"pos=0" usage:"Hyper command to get help for, can be any of ['init', 'help', 'version', 'cli', 'run', 'build', 'flash', 'clean', 'examples', 'uart', 'doctor', 'hardfault-analysis', 'stlib-build', 'stlib-sim-tests']"`,
 }
 
+Hyper_InitCommand :: struct {
+  dont_clean: bool `usage:"Don't run 'hyper clean --all' after 'hyper init'`,
+}
+
 Hyper_VersionCommand :: struct {
   quiet: bool `usage:"Avoid printing the huge splash logo"`,
 }
@@ -133,7 +137,7 @@ Hyper_StlibBuildCommand :: struct {
 Hyper_Options :: struct {
   command: Hyper_Command,
   using info: struct #raw_union {
-    // Hyper_InitCommand (has no fields)
+    init: Hyper_InitCommand,
     help: Hyper_HelpCommand,
     version: Hyper_VersionCommand,
     examples: Hyper_ExamplesCommand,
@@ -203,7 +207,7 @@ handle_help_command :: proc(help: Hyper_HelpCommand, in_cli: bool)
   switch help.command {
     case "init": {
       fmt.println("Setup the repository")
-      fmt.printfln("Usage:\n\t%s", usage)
+      flags.print_errors(Hyper_InitCommand, req, usage, Hyper_FlagStyle)
     }
 
     case "help": {
@@ -316,12 +320,12 @@ parse :: proc(opt: ^Hyper_Options, cmd: []string, in_cli: bool) -> bool
   ok: bool = true
   switch opt.command {
     // NOTE: nothing to parse on these
-    case .init: {}
     case .hardfault_analysis: {}
     case .stlib_sim_tests: {}
     case .doctor: {}
     case .cli: {}
-
+    
+    case .init: ok = parse_single_command(args, Hyper_InitCommand, &opt.info.init, pgm)
     case .help: ok = parse_single_command(args, Hyper_HelpCommand, &opt.info.help, pgm)
     case .version: ok = parse_single_command(args, Hyper_VersionCommand, &opt.info.version, pgm)
     case .examples: ok = parse_single_command(args, Hyper_ExamplesCommand, &opt.info.examples, pgm)

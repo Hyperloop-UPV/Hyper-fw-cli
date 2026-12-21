@@ -908,7 +908,7 @@ build_objects_serial :: proc(cmd: ^[dynamic]string, binaryDir: string, includePa
   return outputFiles, ok
 }
 
-run_build_from_build_command :: #force_inline proc(cmd: ^cmdline.Hyper_BuildCommand) -> bool
+run_build_from_build_command :: #force_inline proc(cmd: cmdline.Hyper_BuildCommand) -> bool
 {
   return run_build_example(
     example = cmd.example,
@@ -923,7 +923,7 @@ run_build_from_build_command :: #force_inline proc(cmd: ^cmdline.Hyper_BuildComm
   )
 }
 
-run_build_from_run_command :: #force_inline proc(cmd: ^cmdline.Hyper_RunCommand) -> bool
+run_build_from_run_command :: #force_inline proc(cmd: cmdline.Hyper_RunCommand) -> bool
 {
   return run_build_example(
     example = cmd.example,
