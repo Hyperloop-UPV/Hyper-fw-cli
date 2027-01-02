@@ -30,3 +30,13 @@ linux/macos: **From this directory**, run
 ```
 odin build . -out:hyper -o:speed
 ```
+
+### Contributing
+
+Since this repo usually doesn't have a lot of activity, making a pull request is not needed unless you want a code review.
+
+If this is your first commit, add yourself / your username to `Contributors.txt`, since you will be included in the 'by' of the CC by licence then.
+
+### License
+
+Hyper-fw-cli is licensed by [HyperloopUPV contributors](https://github.com/Hyperloop-UPV/Hyper-fw-cli/blob/main/Contributors.txt) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0)
